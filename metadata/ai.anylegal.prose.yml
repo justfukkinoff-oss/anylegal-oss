@@ -46,8 +46,8 @@ RepoType: git
 Repo: https://github.com/justfukkinoff-oss/anylegal-oss.git
 
 Builds:
-  - versionName: 0.3.0
-    versionCode: 3
+  - versionName: 0.3.1
+    versionCode: 4
     commit: main
     subdir: android
     gradle:
@@ -58,8 +58,8 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 0.3.0
-CurrentVersionCode: 3
+CurrentVersion: 0.3.1
+CurrentVersionCode: 4
 
 # The app talks to a model endpoint the user configures, so it needs the
 # network and a third-party service.

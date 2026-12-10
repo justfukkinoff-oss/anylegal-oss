@@ -1,9 +1,11 @@
 package ai.anylegal.prose
 
 import android.app.Application
+import android.net.Uri
 import ai.anylegal.prose.agent.AgentCore
 import ai.anylegal.prose.agent.ToolRegistry
 import ai.anylegal.prose.agent.TranscriptEntry
+import ai.anylegal.prose.runtime.DocumentStore
 import ai.anylegal.prose.runtime.InstallProgress
 import ai.anylegal.prose.runtime.McpRuntime
 import ai.anylegal.prose.runtime.ProotRuntime
@@ -12,9 +14,11 @@ import ai.anylegal.prose.runtime.RootfsInstaller
 import ai.anylegal.prose.runtime.TaskResult
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What the Shell tab shows. */
 sealed interface ShellSetup {
@@ -39,6 +43,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val proot = ProotRuntime(application) { _settings.value.compatMode }
     private val installer = RootfsInstaller(proot, application.cacheDir)
+    private val documents = DocumentStore(application, proot.workspaceDir)
     private val mcp = McpRuntime { _settings.value.mcpUrl to _settings.value.mcpToken }
     private val registry = ToolRegistry(proot, mcp, proot.workspaceDir)
     private val agent = AgentCore({ _settings.value }, registry)
@@ -69,6 +74,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _shellBusy = MutableStateFlow(false)
     val shellBusy: StateFlow<Boolean> = _shellBusy
 
+    /** File names in the workspace: the user's documents plus what the agent writes. */
+    private val _files = MutableStateFlow(documents.list().map { it.name })
+    val files: StateFlow<List<String>> = _files
+
+    private val _importing = MutableStateFlow(false)
+    val importing: StateFlow<Boolean> = _importing
+
     fun saveSettings(updated: AppSettings) {
         store.save(updated)
         _settings.value = updated
@@ -97,6 +109,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun clearChat() {
         agent.reset()
         _messages.value = emptyList()
+    }
+
+    /**
+     * Copies the documents the user picked into the workspace, which is the
+     * folder the agent reads and the shell sees as /workspace. One code path
+     * for PDF, DOCX and plain text.
+     */
+    fun importDocuments(uris: List<Uri>) {
+        if (uris.isEmpty() || _importing.value) return
+        _importing.value = true
+        viewModelScope.launch {
+            val report = runCatching {
+                withContext(Dispatchers.IO) { documents.import(uris) }
+            }.getOrElse { error ->
+                ai.anylegal.prose.runtime.ImportReport(emptyList(), listOf(error.message ?: "import failed"))
+            }
+            _files.value = documents.list().map { it.name }
+            _messages.value = _messages.value + TranscriptEntry("tool", report.summary)
+            _importing.value = false
+        }
     }
 
     /**

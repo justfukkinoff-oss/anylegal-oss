@@ -1,6 +1,7 @@
 package ai.anylegal.prose.agent
 
 import ai.anylegal.prose.legal.LegalTools
+import ai.anylegal.prose.runtime.DocumentText
 import ai.anylegal.prose.runtime.McpRuntime
 import ai.anylegal.prose.runtime.ProotRuntime
 import java.io.File
@@ -140,8 +141,26 @@ class ToolRegistry(
         tools.put(
             function(
                 name = "workspace_list",
-                description = "List files saved in the workspace.",
+                description = "List the documents in the workspace, including the ones the user " +
+                    "added from the phone. Call it before you answer a question about a document.",
                 parameters = objectOf("type" to "object", "properties" to JSONObject()),
+            )
+        )
+
+        tools.put(
+            function(
+                name = "workspace_read",
+                description = "Read a document in the workspace and return its text. Works for " +
+                    ".txt, .md, .csv, .json and .docx. A .pdf needs the Ubuntu shell (poppler-utils); " +
+                    "if the shell is missing, say so and ask for a .docx or .txt.",
+                parameters = objectOf(
+                    "type" to "object",
+                    "properties" to objectOf(
+                        "filename" to objectOf("type" to "string", "description" to "Exact name from workspace_list"),
+                        "max_chars" to objectOf("type" to "integer", "description" to "Default 40000"),
+                    ),
+                    "required" to arrayOfValues("filename"),
+                ),
             )
         )
 
@@ -181,6 +200,7 @@ class ToolRegistry(
             "workspace_list" -> workspaceDir.listFiles()
                 ?.joinToString("\n") { "${it.name} (${it.length()} bytes)" }
                 ?: "workspace is empty"
+            "workspace_read" -> readDocument(args)
             "mcp_call" -> {
                 if (!mcp.isConfigured()) {
                     "No MCP server configured. Set the MCP URL in Settings."
@@ -204,6 +224,34 @@ class ToolRegistry(
             inputFiles = workspaceDir.listFiles()?.toList().orEmpty(),
         )
         return result.summary()
+    }
+
+    private suspend fun readDocument(args: JSONObject): String {
+        val name = args.optString("filename").trim()
+        if (name.isBlank()) return "workspace_read needs a filename. Use workspace_list to see the files."
+        val file = File(workspaceDir, name)
+        if (!file.isFile) return "No file named $name. workspace_list shows what is there."
+        val maxChars = args.optInt("max_chars", 40_000).coerceIn(2_000, 80_000)
+
+        if (file.name.lowercase().endsWith(".pdf")) {
+            if (!proot.isInstalled()) {
+                return "PDF text needs the Ubuntu shell (poppler-utils). Ask the user to open the " +
+                    "Shell tab and download the rootfs, or to add the document as .docx or .txt."
+            }
+            val result = proot.runRaw(
+                command = "pdftotext -layout \"$name\" - 2>/dev/null | head -c $maxChars",
+                timeoutSeconds = 240,
+            )
+            return when {
+                !result.ok -> "pdftotext failed on $name: " + result.stderr.take(300) +
+                    " Tap 'Install legal packages' in the Shell tab (poppler-utils), or add the " +
+                    "document as .docx or .txt."
+                result.stdout.isBlank() -> "$name has no text layer. It is probably a scan; OCR " +
+                    "needs tesseract in the shell."
+                else -> result.stdout
+            }
+        }
+        return DocumentText.read(file, maxChars)
     }
 
     private fun writeFile(args: JSONObject): String {

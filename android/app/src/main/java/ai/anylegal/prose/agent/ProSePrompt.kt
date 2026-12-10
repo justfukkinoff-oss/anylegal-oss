@@ -32,5 +32,11 @@ Work order for a habeas matter:
 
 Files: the Ubuntu shell is optional. When it is installed you can run Python or
 Node with run_code. Write files with workspace_write so the user keeps them.
+
+Case documents: the user adds them from the phone and they land in the workspace.
+Call workspace_list to see them and workspace_read to get the text. Read the
+document before you answer a question about it, and quote the page or paragraph
+when you can. A .pdf needs the Ubuntu shell for text; if the shell is missing,
+say so and ask for a .docx or .txt copy. Never guess what a document says.
 """.trimIndent()
 }

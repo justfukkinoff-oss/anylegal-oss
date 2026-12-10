@@ -5,8 +5,8 @@ plugins {
 
 // One version for every flavor. F-Droid reads versionCode/versionName from this
 // file, so both APKs always agree.
-val appVersionCode = 3
-val appVersionName = "0.3.0"
+val appVersionCode = 4
+val appVersionName = "0.3.1"
 
 // An unset GitHub secret arrives as an empty string, and file("") is the
 // project directory, which exists. Treat blank as absent so CI falls back to

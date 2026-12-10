@@ -84,6 +84,19 @@ The rootfs job in CI runs only when `scripts/build-rootfs.sh` changes, so the
 published bytes stay equal to the pin. Update the pin in the same change that
 rebuilds the asset, and never loosen the check.
 
+### Case documents
+
+`Add documents` on the Chat tab opens the system picker (`OpenMultipleDocuments`,
+no permission needed) and copies the chosen files into app storage:
+`filesDir/workspace`. That folder is bound to `/workspace` in proot
+and is the input folder of `run_code`.
+
+`workspace_read` turns a file into text with no dependency: DOCX by reading
+`word/document.xml` from the zip, text formats as UTF-8. PDF text goes through
+`pdftotext` inside the shell, so a missing rootfs gives a clear message instead of
+a wrong answer. `ProSePrompt` tells the agent to read a document before it talks
+about it and never to guess its contents.
+
 What F-Droid main still needs: proot, libtalloc and libandroid-shmem compiled
 from source inside the build instead of fetched as Termux packages. Until then
 the `foss` flavor is not F-Droid-main clean.

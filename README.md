@@ -36,7 +36,7 @@ proot must be a packaged native library. Android 10 and later refuse `execve()`
 on a file in app storage, so a proot that arrives by download cannot start.
 The rootfs does not have that limit, so it is a verified download.
 
-The only native code in the `foss` build is `libanylegal_abi.so`, compiled from `android/app/src/main/cpp`. That keeps the APK arm64-only and free of prebuilt binaries.
+Both builds get the same native libraries: `libproot_exec.so`, `libproot_loader.so`, `libtalloc.so`, `libandroid-shmem.so` (fetched by `android/scripts/fetch-proot.sh`, never committed) and `libanylegal_abi.so` (compiled from `android/app/src/main/cpp`).
 
 ```bash
 # Direct build: proot binaries into the direct flavor (needs curl, ar, patchelf)
@@ -44,7 +44,8 @@ bash android/scripts/fetch-proot.sh
 cd android && ./gradlew assembleDirectRelease
 # -> app/build/outputs/apk/direct/release/app-direct-release.apk
 
-# F-Droid build: no downloads, no secrets
+# FOSS build: same proot fetch, no signing secrets
+bash android/scripts/fetch-proot.sh
 cd android && ./gradlew assembleFossRelease
 # -> app/build/outputs/apk/foss/release/app-foss-release.apk
 ```
@@ -54,6 +55,8 @@ GitHub Actions builds both APKs and the rootfs, then attaches all of them to the
 What works without the rootfs: the chat agent, the AEDPA deadline calculator, the habeas gate screen, the workspace and the skills. What needs the rootfs: Python, Node, pandoc, python-docx, PDF text extraction.
 
 In both builds the Shell tab downloads `anylegal-rootfs-arm64.tar.gz` from the release, checks it against the SHA-256 in `android/app/src/main/java/ai/anylegal/prose/runtime/ReleaseAssets.kt`, and unpacks only after the check passes. The bits land in app storage; nothing is added to the APK or the git tree. The Shell tab also has one button for the apt step that installs python3, python-docx, lxml, poppler-utils and pandoc.
+
+Case documents: on the Chat tab, **Add documents** imports PDF, DOCX, TXT, MD, CSV and JSON from the phone into `filesDir/workspace`. The agent sees them with `workspace_list` and reads them with `workspace_read`; DOCX and text need no shell, PDF text needs the rootfs (`pdftotext`). The shell sees the same files as `/workspace`.
 
 Docker is replaced by four task drivers, chosen per task: **native** (Kotlin, offline), **proot** (Ubuntu rootfs, direct build only), **remote API** (OpenAI-compatible), **MCP** (HTTP). The server keeps Docker; the Android build never calls it.
 

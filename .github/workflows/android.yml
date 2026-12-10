@@ -263,7 +263,11 @@ jobs:
             **AnyLegal-ProSe-arm64-foss.apk** — F-Droid build (no signing
             secrets needed).
 
-            Both APKs share versionCode 3 and versionName 0.3.0.
+            Add case documents from the phone with "Add documents" on the Chat tab.
+            The file lands in the app workspace and the agent reads it when you
+            ask. DOCX and TXT need no shell; PDF text needs the Ubuntu rootfs.
+
+            Both APKs share versionCode 4 and versionName 0.3.1.
           files: |
             dist/AnyLegal-ProSe-arm64.apk
             dist/AnyLegal-ProSe-arm64.apk.sha256

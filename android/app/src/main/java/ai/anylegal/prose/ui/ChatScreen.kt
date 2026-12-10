@@ -1,6 +1,10 @@
 package ai.anylegal.prose.ui
 
 import ai.anylegal.prose.agent.TranscriptEntry
+import ai.anylegal.prose.runtime.DocumentStore
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,9 +17,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -36,12 +43,21 @@ fun ChatScreen(
     messages: List<TranscriptEntry>,
     busy: Boolean,
     hasApiKey: Boolean,
+    files: List<String>,
+    importing: Boolean,
     onSend: (String) -> Unit,
     onClear: () -> Unit,
     onOpenSettings: () -> Unit,
+    onImport: (List<Uri>) -> Unit,
 ) {
     var input by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) onImport(uris)
+    }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -62,7 +78,63 @@ fun ChatScreen(
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
-            TextButton(onClick = onClear, enabled = !busy) { Text("Clear") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = { picker.launch(DocumentStore.MIME_TYPES) },
+                    enabled = !importing,
+                ) {
+                    Icon(Icons.Filled.AttachFile, contentDescription = null)
+                    Text("  Add documents")
+                }
+                TextButton(onClick = onClear, enabled = !busy) { Text("Clear") }
+            }
+        }
+
+        if (importing) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.width(16.dp))
+                Text("  copying documents", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+
+        if (files.isNotEmpty()) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Case documents (" + files.size + ")",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    files.take(8).forEach { name ->
+                        Text("• " + name, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (files.size > 8) {
+                        Text("and " + (files.size - 8) + " more", style = MaterialTheme.typography.labelSmall)
+                    }
+                    Text(
+                        "Ask: \"read the documents and list every date and deadline\".",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        } else {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("No case documents yet", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Add the judgment, the docket sheet, state court orders or prison mail " +
+                            "receipts with Add documents. PDF, DOCX and TXT. The agent reads them " +
+                            "from the workspace and quotes them.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    TextButton(
+                        onClick = { picker.launch(DocumentStore.MIME_TYPES) },
+                        enabled = !importing,
+                    ) { Text("Add case documents") }
+                }
+            }
         }
 
         if (!hasApiKey) {

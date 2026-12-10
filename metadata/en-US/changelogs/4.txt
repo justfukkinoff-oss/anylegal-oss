@@ -1,0 +1,5 @@
+* New: add case documents from the phone. Pick the judgment, the docket sheet, court orders or mail receipts with "Add documents"; the file goes into the app workspace.
+* New: the agent reads the documents. It calls workspace_list and workspace_read, and quotes the text. DOCX, TXT, MD, CSV and JSON work with no shell.
+* PDF text needs the Ubuntu shell (poppler-utils). The agent says so and asks for a DOCX or TXT copy when the shell is missing.
+* The Chat tab lists the documents in the workspace, so you can see what the agent can read.
+* Version 0.3.1 (versionCode 4).

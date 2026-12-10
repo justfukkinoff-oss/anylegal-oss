@@ -41,6 +41,8 @@ fun AppRoot(viewModel: AppViewModel) {
     val installing by viewModel.installing.collectAsState()
     val shellOutput by viewModel.shellOutput.collectAsState()
     val shellBusy by viewModel.shellBusy.collectAsState()
+    val files by viewModel.files.collectAsState()
+    val importing by viewModel.importing.collectAsState()
     val settings by viewModel.settings.collectAsState()
 
     Scaffold(
@@ -63,9 +65,12 @@ fun AppRoot(viewModel: AppViewModel) {
                     messages = messages,
                     busy = busy,
                     hasApiKey = settings.apiKey.isNotBlank(),
+                    files = files,
+                    importing = importing,
                     onSend = viewModel::send,
                     onClear = viewModel::clearChat,
                     onOpenSettings = { tab = Tab.Settings },
+                    onImport = viewModel::importDocuments,
                 )
                 Tab.Shell -> ShellScreen(
                     setup = shellSetup,
