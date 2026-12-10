@@ -186,6 +186,9 @@ jobs:
       needs.apk.result == 'success'
     runs-on: ubuntu-latest
     steps:
+      # The pin check reads ReleaseAssets.kt from the tree.
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: apk-direct
