@@ -1,7 +1,6 @@
 package ai.anylegal.prose.ui
 
 import ai.anylegal.prose.AppViewModel
-import ai.anylegal.prose.BuildInfo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -69,7 +68,6 @@ fun AppRoot(viewModel: AppViewModel) {
                     onOpenSettings = { tab = Tab.Settings },
                 )
                 Tab.Shell -> ShellScreen(
-                    bundled = BuildInfo.bundledProot,
                     setup = shellSetup,
                     installed = installed,
                     status = status,
@@ -78,6 +76,7 @@ fun AppRoot(viewModel: AppViewModel) {
                     busy = shellBusy,
                     onDownload = viewModel::downloadShell,
                     onRemove = viewModel::uninstallShell,
+                    onBootstrap = viewModel::bootstrapPackages,
                     onRun = viewModel::runShell,
                 )
                 Tab.Legal -> LegalScreen()

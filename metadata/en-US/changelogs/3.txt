@@ -1,0 +1,5 @@
+* The Ubuntu shell now works in both builds: proot is packaged in the APK, because Android 10 and later refuse to run an executable that arrives by download.
+* The Shell tab downloads the Ubuntu arm64 rootfs on a tap, checks its SHA-256 against the value pinned in the source, and unpacks nothing on a mismatch.
+* Download progress, error and ready states are shown in the Shell tab. The legal tools, model chat and MCP work without the shell.
+* New "Install legal packages" button: one apt step for python3, python-docx, lxml, poppler-utils and pandoc. Safe to repeat.
+* Version 0.3.0 (versionCode 3) for both the Direct and the FOSS build.

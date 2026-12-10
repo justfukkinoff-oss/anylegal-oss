@@ -5,8 +5,8 @@ plugins {
 
 // One version for every flavor. F-Droid reads versionCode/versionName from this
 // file, so both APKs always agree.
-val appVersionCode = 2
-val appVersionName = "0.2.0"
+val appVersionCode = 3
+val appVersionName = "0.3.0"
 
 // An unset GitHub secret arrives as an empty string, and file("") is the
 // project directory, which exists. Treat blank as absent so CI falls back to
@@ -63,13 +63,23 @@ android {
         }
         create("foss") {
             dimension = "distribution"
-            // F-Droid builds must contain no prebuilt binaries, so this flavor
-            // carries no proot and no rootfs. The native library here is built
-            // from src/main/cpp, which is source in this repository.
-            buildConfigField("boolean", "BUNDLED_PROOT", "false")
+            // proot lives in nativeLibraryDir in both flavors. Android 10 and
+            // later refuse execve() on any file in app storage, so a proot that
+            // arrives by download cannot start on a modern phone. The foss
+            // flavor therefore uses the same jniLibs as direct; only the
+            // signing and the label differ. The rootfs is still a verified
+            // download, never part of the APK.
+            buildConfigField("boolean", "BUNDLED_PROOT", "true")
             buildConfigField("String", "DISTRIBUTION_LABEL", "\"F-Droid (FOSS)\"")
             resValue("string", "distribution_label", "F-Droid (FOSS)")
         }
+    }
+
+    sourceSets {
+        // The foss build needs the same proot libraries as direct. They are
+        // fetched by android/scripts/fetch-proot.sh at build time and are not
+        // in the git tree.
+        getByName("foss").jniLibs.srcDir("src/direct/jniLibs")
     }
 
     signingConfigs {

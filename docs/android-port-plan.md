@@ -58,30 +58,35 @@ One codebase, two distribution tracks, one versionCode and versionName in
 keeps the APK arm64-only and gives F-Droid a source-built native library, so the
 foss APK is not a blob-carrier.
 
-### The foss download
+### Where proot and the rootfs come from
 
-F-Droid rejects prebuilt binaries in the APK, so the foss build fetches them the
-user's way, from the release, with a pin:
+The split is set by the kernel, not by policy. Android 10 and later refuse
+`execve()` on any file the app wrote, so proot and its loader must be packaged
+native libraries (`jniLibs/arm64-v8a/libproot_exec.so`, `libproot_loader.so`,
+extracted to `nativeLibraryDir`). Both flavors carry them; a downloaded proot
+fails with EACCES on every modern phone. This is the same arrangement the
+RikkaLaw-US app uses for its tested Debian install.
+
+The guest rootfs needs no `execve()`: proot loads the guest binaries with ptrace.
+So the rootfs is the one part that arrives as a user-initiated download.
 
 | asset | size | pinned in |
 |---|---|---|
-| `anylegal-proot-arm64.tar.gz` (proot, loader, libtalloc, libandroid-shmem) | ~150 KB | `ProotAssets.PROOT_SHA256` |
-| `anylegal-rootfs-arm64.tar.gz` (Ubuntu 24.04 arm64 base + python3, python-docx, lxml, pandoc) | ~154 MB | `ProotAssets.ROOTFS_SHA256` |
+| `anylegal-rootfs-arm64.tar.gz` (Ubuntu 24.04 arm64 base + python3, python-docx, lxml, pandoc) | ~154 MB | `ReleaseAssets.ROOTFS_SHA256` |
 
 `RootfsInstaller.fetch` hashes the bytes while they arrive and throws
 `ChecksumMismatchException` before anything is extracted. The Shell tab shows
-absent, downloading, error and ready states. The legal tools, chat, workspace and
-MCP never depend on the download.
+absent, downloading, error and ready states, and offers one apt step for the
+legal packages. The legal tools, chat, workspace and MCP never depend on the
+download.
 
-`scripts/build-proot-bundle.sh` packs the bundle deterministically (`--mtime=@0`,
-`--sort=name`, `gzip -n`), so the digest is stable. Each asset job in CI runs only
-when its own script changes, which keeps the published digests equal to the pins.
-Update the pins in the same change that rebuilds an asset.
+The rootfs job in CI runs only when `scripts/build-rootfs.sh` changes, so the
+published bytes stay equal to the pin. Update the pin in the same change that
+rebuilds the asset, and never loosen the check.
 
-Android 10 and later refuse `execve()` on a file in app data, so a downloaded
-proot may be stopped by the system. The app reports that exact case, and the
-direct build (proot in `jniLibs`) remains the way to get the shell on a modern
-phone.
+What F-Droid main still needs: proot, libtalloc and libandroid-shmem compiled
+from source inside the build instead of fetched as Termux packages. Until then
+the `foss` flavor is not F-Droid-main clean.
 
 ## F-Droid
 

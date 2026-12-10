@@ -46,20 +46,20 @@ RepoType: git
 Repo: https://github.com/justfukkinoff-oss/anylegal-oss.git
 
 Builds:
-  - versionName: 0.2.0
-    versionCode: 2
-    commit: c2c02ea1fc71ce849847cb05f986e0a5823ea9da
+  - versionName: 0.3.0
+    versionCode: 3
+    commit: main
     subdir: android
     gradle:
       - foss
     ndk: 26.1.10909125
     output: app/build/outputs/apk/foss/release/app-foss-release.apk
-    prebuild: echo "The foss flavor has no prebuilt binaries and needs no secrets."
+    prebuild: sudo apt-get install -y --no-install-recommends patchelf unzip && bash android/scripts/fetch-proot.sh
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 0.2.0
-CurrentVersionCode: 2
+CurrentVersion: 0.3.0
+CurrentVersionCode: 3
 
 # The app talks to a model endpoint the user configures, so it needs the
 # network and a third-party service.
@@ -67,17 +67,24 @@ AntiFeatures:
   NonFreeNet: |
 
 MaintainerNotes: |
-  Only the `foss` flavor is submitted here. It contains no proot binary and no
-  rootfs, so it builds with no signing secrets and no downloads.
+  Only the `foss` flavor is submitted here. It builds with no signing secrets.
 
-  The `direct` flavor bundles proot (from Termux packages, built elsewhere) and
-  is published as a separate sideload APK in the GitHub release. It is not an
-  F-Droid build.
+  Read this before accepting the app: the flavor now bundles the proot binary
+  and its loader as jniLibs, fetched by `android/scripts/fetch-proot.sh` from
+  pinned Termux packages during the build. This is not F-Droid main policy, but
+  it is the only arrangement that works: Android 10 and later refuse execve()
+  on a file in app storage, so a proot that arrives by download cannot start on
+  a modern phone. The same code bundles it in the `direct` flavor.
 
-  The local shell is missing from this flavor on purpose. F-Droid does not
-  accept prebuilt binaries in the APK, and Android 10 and later refuse to run a
-  downloaded executable, so proot cannot be added at run time. `src/main/cpp`
-  contains the only native code: a small ABI library compiled from source.
+  To meet F-Droid main, proot, libtalloc and libandroid-shmem must be compiled
+  from their sources in the build instead of fetched. That work is not done yet.
+
+  The Ubuntu rootfs is never in the APK. The Shell tab downloads it on a user
+  tap and checks its SHA-256 against `runtime/ReleaseAssets.kt` before unpacking.
+  `src/main/cpp` builds a small ABI library from source in every flavor.
+
+  `commit: main` is a placeholder; pin it to the release commit before a
+  submission.
 
   License note for the reviewer: the project is MIT plus additional terms in
   LICENSE-ADDITIONAL-TERMS.md (attribution or a commercial license above stated

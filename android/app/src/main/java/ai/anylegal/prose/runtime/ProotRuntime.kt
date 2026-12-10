@@ -20,7 +20,6 @@ import kotlinx.coroutines.withContext
 class ProotRuntime(
     private val context: Context,
     private val compatMode: () -> Boolean,
-    private val bundled: Boolean,
 ) : TaskRuntime {
 
     override val kind: RuntimeKind = RuntimeKind.PROOT
@@ -32,16 +31,9 @@ class ProotRuntime(
 
     private val nativeLibraryDir: File get() = File(context.applicationInfo.nativeLibraryDir)
 
-    /** Files dir of the FOSS build: proot and its libraries arrive by download. */
-    private val bundleDir: File get() = File(context.filesDir, "proot")
+    private fun prootBinary(): File = File(nativeLibraryDir, PROOT_EXEC)
 
-    private fun prootBinary(): File =
-        if (bundled) File(nativeLibraryDir, PROOT_EXEC) else File(bundleDir, "proot")
-
-    private fun prootLoader(): File =
-        if (bundled) File(nativeLibraryDir, PROOT_LOADER) else File(bundleDir, "loader")
-
-    private fun libraryDir(): File = if (bundled) nativeLibraryDir else bundleDir
+    private fun prootLoader(): File = File(nativeLibraryDir, PROOT_LOADER)
 
     fun isInstalled(): Boolean =
         File(linuxDir, "bin/sh").isFile &&
@@ -49,12 +41,8 @@ class ProotRuntime(
             prootBinary().isFile
 
     fun missingReason(): String = when {
-        !prootBinary().isFile ->
-            if (bundled) "proot binary is missing from the APK (libproot_exec.so)"
-            else "The proot bundle is not downloaded yet"
-        !prootLoader().isFile ->
-            if (bundled) "proot loader is missing from the APK (libproot_loader.so)"
-            else "The downloaded proot bundle has no loader"
+        !prootBinary().isFile -> "proot binary is missing from the APK (libproot_exec.so)"
+        !prootLoader().isFile -> "proot loader is missing from the APK (libproot_loader.so)"
         !File(linuxDir, "bin/sh").isFile -> "The Ubuntu rootfs is not installed"
         !File(linuxDir, "usr/bin/env").isFile -> "The Ubuntu rootfs is incomplete (no /usr/bin/env)"
         else -> "ready"
@@ -191,7 +179,7 @@ class ProotRuntime(
                 environment()["PROOT_LOADER"] = prootLoader().absolutePath
                 environment()["PROOT_TMP_DIR"] = tempDir.absolutePath
                 environment()["TMPDIR"] = tempDir.absolutePath
-                environment()["LD_LIBRARY_PATH"] = libraryDir().absolutePath
+                environment()["LD_LIBRARY_PATH"] = nativeLibraryDir.absolutePath
                 if (compatMode()) {
                     environment()["PROOT_NO_SECCOMP"] = "1"
                 }
@@ -203,10 +191,9 @@ class ProotRuntime(
         } catch (e: Exception) {
             return@withContext TaskResult(
                 ok = false,
-                stderr = "Cannot start proot: ${e.message}" + if (bundled) "" else "\n\n$EXEC_BLOCKED_HINT",
+                stderr = "Cannot start proot: ${e.message}",
                 exitCode = 127,
                 runtime = RuntimeKind.PROOT,
-                note = if (bundled) "" else "downloaded binary",
             )
         }
 
@@ -225,33 +212,17 @@ class ProotRuntime(
         errThread.join(2000)
 
         val exit = if (finished) process.exitValue() else 124
-        val blocked = !bundled && (exit == 126 || exit == 127)
         TaskResult(
             ok = finished && exit == 0,
             stdout = out.toString().take(LAST_CHARS),
-            stderr = err.toString().take(LAST_CHARS) + if (blocked) "\n\n$EXEC_BLOCKED_HINT" else "",
+            stderr = err.toString().take(LAST_CHARS),
             exitCode = exit,
             runtime = RuntimeKind.PROOT,
-            note = when {
-                !finished -> "timed out after ${timeoutSeconds}s"
-                blocked -> "the system blocked the downloaded binary"
-                else -> ""
-            },
+            note = if (!finished) "timed out after ${timeoutSeconds}s" else "",
         )
     }
 
     companion object {
-        /**
-         * Android 10 and later refuse execve() on a file in app data. The FOSS
-         * build downloads proot to filesDir, so the system may stop it. The app
-         * says that plainly instead of failing without a reason.
-         */
-        const val EXEC_BLOCKED_HINT =
-            "The download is verified and unpacked, but Android refused to run it. " +
-                "Android 10 and later block execve() on files in app storage, so a " +
-                "downloaded proot can only start on Android 8 or 9. On a newer phone use " +
-                "the Direct APK for the local shell, or an MCP server for code tools."
-
         private const val PROOT_EXEC = "libproot_exec.so"
         private const val PROOT_LOADER = "libproot_loader.so"
         private const val LAST_CHARS = 20000

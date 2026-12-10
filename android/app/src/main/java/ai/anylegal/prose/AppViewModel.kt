@@ -6,9 +6,8 @@ import ai.anylegal.prose.agent.ToolRegistry
 import ai.anylegal.prose.agent.TranscriptEntry
 import ai.anylegal.prose.runtime.InstallProgress
 import ai.anylegal.prose.runtime.McpRuntime
-import ai.anylegal.prose.runtime.ProotAssets
-import ai.anylegal.prose.runtime.ProotBundleInstaller
 import ai.anylegal.prose.runtime.ProotRuntime
+import ai.anylegal.prose.runtime.ReleaseAssets
 import ai.anylegal.prose.runtime.RootfsInstaller
 import ai.anylegal.prose.runtime.TaskResult
 import androidx.lifecycle.AndroidViewModel
@@ -19,7 +18,7 @@ import kotlinx.coroutines.launch
 
 /** What the Shell tab shows. */
 sealed interface ShellSetup {
-    /** No proot bundle and no rootfs yet. The tab offers the verified download. */
+    /** No rootfs yet. The tab offers the verified download. */
     data object Absent : ShellSetup
 
     data class Downloading(val stage: String, val percent: Int = -1) : ShellSetup
@@ -27,7 +26,7 @@ sealed interface ShellSetup {
     /** A failed download or a checksum mismatch. [message] is shown as it is. */
     data class Error(val message: String) : ShellSetup
 
-    /** Both parts are in place. The user can run commands. */
+    /** The rootfs is in place. The user can run commands. */
     data object Ready : ShellSetup
 }
 
@@ -38,9 +37,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _settings = MutableStateFlow(store.load())
     val settings: StateFlow<AppSettings> = _settings
 
-    private val proot = ProotRuntime(application, { _settings.value.compatMode }, BuildConfig.BUNDLED_PROOT)
+    private val proot = ProotRuntime(application) { _settings.value.compatMode }
     private val installer = RootfsInstaller(proot, application.cacheDir)
-    private val bundleInstaller = ProotBundleInstaller(application, installer)
     private val mcp = McpRuntime { _settings.value.mcpUrl to _settings.value.mcpToken }
     private val registry = ToolRegistry(proot, mcp, proot.workspaceDir)
     private val agent = AgentCore({ _settings.value }, registry)
@@ -102,31 +100,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * One user action. The FOSS build first fetches the proot bundle, then the
-     * Ubuntu rootfs; both are checked against the SHA-256 pinned in ProotAssets.
-     * The direct build only fetches the rootfs, as before.
+     * User-initiated, verified download of the Ubuntu rootfs. The bytes are
+     * hashed while they arrive and nothing is unpacked unless the digest equals
+     * the SHA-256 pinned in ReleaseAssets.
      */
     fun downloadShell() {
         if (_installing.value) return
         _installing.value = true
         viewModelScope.launch {
             try {
-                if (!BuildConfig.BUNDLED_PROOT) {
-                    _shellSetup.value = ShellSetup.Downloading("proot bundle", -1)
-                    bundleInstaller.installProot { progress ->
-                        _shellSetup.value = ShellSetup.Downloading(
-                            stage = downloadLabel("proot bundle", progress, ProotAssets.PROOT_SIZE_BYTES),
-                            percent = progress.percent,
-                        )
-                    }
-                }
                 _shellSetup.value = ShellSetup.Downloading("rootfs", -1)
                 installer.install(
-                    url = _settings.value.rootfsUrl,
-                    expectedSha256 = if (BuildConfig.BUNDLED_PROOT) null else ProotAssets.ROOTFS_SHA256,
+                    url = _settings.value.rootfsUrl.ifBlank { ReleaseAssets.rootfsUrl },
+                    expectedSha256 = ReleaseAssets.ROOTFS_SHA256,
                 ) { progress ->
                     _shellSetup.value = ShellSetup.Downloading(
-                        stage = downloadLabel("rootfs", progress, ProotAssets.ROOTFS_SIZE_BYTES),
+                        stage = downloadLabel(progress),
                         percent = progress.percent,
                     )
                 }
@@ -141,33 +130,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun downloadLabel(part: String, progress: InstallProgress, total: Long): String {
-        val detail = progress.detail.ifBlank { ProotAssets.megabytes(total) }
+    private fun downloadLabel(progress: InstallProgress): String {
+        val detail = progress.detail.ifBlank { ReleaseAssets.megabytes(ReleaseAssets.ROOTFS_SIZE_BYTES) }
         val percent = if (progress.percent >= 0) " ${progress.percent}%" else ""
-        return "$part: ${progress.stage}$percent ($detail)"
+        return "rootfs: ${progress.stage}$percent ($detail)"
     }
 
     fun uninstallShell() {
         installer.uninstall()
-        bundleInstaller.uninstall()
         _installed.value = false
         _status.value = proot.missingReason()
         _shellSetup.value = ShellSetup.Absent
         _shellOutput.value = ""
     }
 
+    /** One tap: install the packages the legal document work needs. Safe to repeat. */
+    fun bootstrapPackages() {
+        runShell(BOOTSTRAP_COMMAND)
+    }
+
     fun runShell(command: String) {
         if (command.isBlank() || _shellBusy.value) return
         _shellBusy.value = true
         viewModelScope.launch {
-            _shellOutput.value = _shellOutput.value + "\n$ " + command + "\n"
-            val result = runCatching { proot.runRaw(command, timeoutSeconds = 300) }
+            _shellOutput.value = _shellOutput.value + "\n$ " + command.take(400) + "\n"
+            val result = runCatching { proot.runRaw(command, timeoutSeconds = 900) }
             val text = result.getOrElse {
                 TaskResult(ok = false, stderr = it.message ?: "failed", exitCode = 1)
             }
             val rendered = buildString {
-                if (text.stdout.isNotBlank()) appendLine(text.stdout)
-                if (text.stderr.isNotBlank()) appendLine(text.stderr)
+                if (text.stdout.isNotBlank()) appendLine(text.stdout.takeLast(8000))
+                if (text.stderr.isNotBlank()) appendLine(text.stderr.takeLast(8000))
                 if (text.stdout.isBlank() && text.stderr.isBlank()) appendLine("(no output)")
                 appendLine("[exit ${text.exitCode}]")
                 if (text.note.isNotBlank()) appendLine(text.note)
@@ -175,5 +168,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _shellOutput.value = _shellOutput.value + rendered
             _shellBusy.value = false
         }
+    }
+
+    companion object {
+        /**
+         * Installs what the skills call: python3 with python-docx and lxml,
+         * poppler-utils for PDF text, pandoc for markdown to DOCX. Idempotent,
+         * so it is also the repair command when a package is missing.
+         */
+        const val BOOTSTRAP_COMMAND =
+            "export DEBIAN_FRONTEND=noninteractive; " +
+                "apt-get update && " +
+                "apt-get install -y --no-install-recommends " +
+                "python3 python3-pip python3-docx python3-lxml poppler-utils pandoc ca-certificates; " +
+                "python3 -c \"import docx, lxml; print('python-docx and lxml ok')\"; " +
+                "pandoc --version | head -1"
     }
 }
