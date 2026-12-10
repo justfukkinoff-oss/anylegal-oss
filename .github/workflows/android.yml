@@ -29,16 +29,27 @@ concurrency:
 jobs:
   rootfs:
     name: Ubuntu arm64 rootfs
-    runs-on: ubuntu-latest
+    # Pinned: on 26.04 qemu-user-static is only a virtual package, and the
+    # handler names move between releases. 24.04 is the tested image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install qemu-user-static and debootstrap
+      - name: Install qemu and debootstrap
         run: |
           sudo apt-get update -o Acquire::Retries=5 || true
-          sudo apt-get install -y --no-install-recommends qemu-user-static debootstrap xz-utils
-          dpkg -L qemu-user-static | grep aarch64 | head -5 || true
+          # qemu-user-static is a real package on 24.04 and a virtual one on
+          # 26.04, where qemu-user-binfmt provides the handlers instead.
+          for pkg in qemu-user-static qemu-user-binfmt qemu-user-binfmt-hwe; do
+            if sudo apt-get install -y --no-install-recommends "$pkg"; then
+              echo "installed $pkg"
+              break
+            fi
+          done
+          sudo apt-get install -y --no-install-recommends debootstrap xz-utils
+          ls /usr/lib/binfmt.d/ 2>/dev/null | grep -i aarch64 || true
+          command -v qemu-aarch64-static || true
 
       # Ubuntu 24.04 dropped the binfmt-support package and moved the handlers
       # to /usr/lib/binfmt.d. Register the packaged definition directly, because
