@@ -58,11 +58,30 @@ One codebase, two distribution tracks, one versionCode and versionName in
 keeps the APK arm64-only and gives F-Droid a source-built native library, so the
 foss APK is not a blob-carrier.
 
-Why the foss build has no shell at all: F-Droid rejects prebuilt binaries in the
-APK, and Android 10 and later refuse `execve()` on a downloaded file. There is no
-way to run a fetched proot binary from app storage. Building proot from source in
-this repository is the only compliant path that would restore the shell, and that
-is listed in "Next steps".
+### The foss download
+
+F-Droid rejects prebuilt binaries in the APK, so the foss build fetches them the
+user's way, from the release, with a pin:
+
+| asset | size | pinned in |
+|---|---|---|
+| `anylegal-proot-arm64.tar.gz` (proot, loader, libtalloc, libandroid-shmem) | ~150 KB | `ProotAssets.PROOT_SHA256` |
+| `anylegal-rootfs-arm64.tar.gz` (Ubuntu 24.04 arm64 base + python3, python-docx, lxml, pandoc) | ~154 MB | `ProotAssets.ROOTFS_SHA256` |
+
+`RootfsInstaller.fetch` hashes the bytes while they arrive and throws
+`ChecksumMismatchException` before anything is extracted. The Shell tab shows
+absent, downloading, error and ready states. The legal tools, chat, workspace and
+MCP never depend on the download.
+
+`scripts/build-proot-bundle.sh` packs the bundle deterministically (`--mtime=@0`,
+`--sort=name`, `gzip -n`), so the digest is stable. Each asset job in CI runs only
+when its own script changes, which keeps the published digests equal to the pins.
+Update the pins in the same change that rebuilds an asset.
+
+Android 10 and later refuse `execve()` on a file in app data, so a downloaded
+proot may be stopped by the system. The app reports that exact case, and the
+direct build (proot in `jniLibs`) remains the way to get the shell on a modern
+phone.
 
 ## F-Droid
 

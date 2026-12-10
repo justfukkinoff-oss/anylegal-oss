@@ -38,7 +38,7 @@ fun AppRoot(viewModel: AppViewModel) {
     val busy by viewModel.busy.collectAsState()
     val installed by viewModel.installed.collectAsState()
     val status by viewModel.status.collectAsState()
-    val progress by viewModel.progress.collectAsState()
+    val shellSetup by viewModel.shellSetup.collectAsState()
     val installing by viewModel.installing.collectAsState()
     val shellOutput by viewModel.shellOutput.collectAsState()
     val shellBusy by viewModel.shellBusy.collectAsState()
@@ -70,14 +70,14 @@ fun AppRoot(viewModel: AppViewModel) {
                 )
                 Tab.Shell -> ShellScreen(
                     bundled = BuildInfo.bundledProot,
+                    setup = shellSetup,
                     installed = installed,
                     status = status,
-                    progress = progress,
                     installing = installing,
                     output = shellOutput,
                     busy = shellBusy,
-                    onInstall = viewModel::installRootfs,
-                    onRemove = viewModel::uninstallRootfs,
+                    onDownload = viewModel::downloadShell,
+                    onRemove = viewModel::uninstallShell,
                     onRun = viewModel::runShell,
                 )
                 Tab.Legal -> LegalScreen()

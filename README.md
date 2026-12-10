@@ -25,9 +25,10 @@ Two front ends ship from this repo:
 
 | | `direct` | `foss` |
 |---|---|---|
-| proot bundled | yes (in `jniLibs`, fetched at build time) | no |
-| local Ubuntu shell | yes | no, the tab explains why |
-| legal tools, chat, workspace, MCP | yes | yes |
+| proot | inside the APK (`jniLibs`, fetched at build time) | downloaded by the user, SHA-256 pinned in source |
+| Ubuntu rootfs | downloaded from the Shell tab | downloaded from the Shell tab, SHA-256 pinned in source |
+| local Ubuntu shell | yes, on every Android version | verified download; Android 10+ may block running it, the tab says so |
+| legal tools, chat, workspace, MCP | yes | yes, before and after the download |
 | signing secrets needed | optional | none |
 | store | GitHub release, sideload | F-Droid (`metadata/` in this repo) |
 
@@ -46,7 +47,9 @@ cd android && ./gradlew assembleFossRelease
 
 GitHub Actions builds both APKs and the rootfs, then attaches all of them to the rolling release `android-latest`: [`.github/workflows/android.yml`](.github/workflows/android.yml). Assets: `AnyLegal-ProSe-arm64.apk` (direct), `AnyLegal-ProSe-arm64-foss.apk` (F-Droid), `anylegal-rootfs-arm64.tar.gz`.
 
-What works without the rootfs: the chat agent, the AEDPA deadline calculator, the habeas gate screen, the workspace and the skills. What needs the rootfs: Python, Node, pandoc, python-docx, PDF text extraction. The `foss` build has no rootfs at all.
+What works without the rootfs: the chat agent, the AEDPA deadline calculator, the habeas gate screen, the workspace and the skills. What needs the rootfs: Python, Node, pandoc, python-docx, PDF text extraction.
+
+In the `foss` build the Shell tab downloads `anylegal-proot-arm64.tar.gz` and `anylegal-rootfs-arm64.tar.gz` from the release, checks each against the SHA-256 in `android/app/src/main/java/ai/anylegal/prose/runtime/ProotBundle.kt`, and unpacks only after the check passes. The bits land in app storage; nothing is added to the APK or the git tree.
 
 Docker is replaced by four task drivers, chosen per task: **native** (Kotlin, offline), **proot** (Ubuntu rootfs, direct build only), **remote API** (OpenAI-compatible), **MCP** (HTTP). The server keeps Docker; the Android build never calls it.
 

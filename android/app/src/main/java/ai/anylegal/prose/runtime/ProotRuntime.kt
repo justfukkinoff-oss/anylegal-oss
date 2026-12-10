@@ -32,21 +32,31 @@ class ProotRuntime(
 
     private val nativeLibraryDir: File get() = File(context.applicationInfo.nativeLibraryDir)
 
-    private fun prootBinary(): File = File(nativeLibraryDir, PROOT_EXEC)
-    private fun prootLoader(): File = File(nativeLibraryDir, PROOT_LOADER)
+    /** Files dir of the FOSS build: proot and its libraries arrive by download. */
+    private val bundleDir: File get() = File(context.filesDir, "proot")
+
+    private fun prootBinary(): File =
+        if (bundled) File(nativeLibraryDir, PROOT_EXEC) else File(bundleDir, "proot")
+
+    private fun prootLoader(): File =
+        if (bundled) File(nativeLibraryDir, PROOT_LOADER) else File(bundleDir, "loader")
+
+    private fun libraryDir(): File = if (bundled) nativeLibraryDir else bundleDir
 
     fun isInstalled(): Boolean =
-        bundled &&
-            File(linuxDir, "bin/sh").isFile &&
+        File(linuxDir, "bin/sh").isFile &&
             File(linuxDir, "usr/bin/env").isFile &&
             prootBinary().isFile
 
     fun missingReason(): String = when {
-        !bundled -> NO_SHELL_IN_FOSS
-        !File(linuxDir, "bin/sh").isFile -> "Ubuntu rootfs is not installed"
-        !File(linuxDir, "usr/bin/env").isFile -> "Ubuntu rootfs is incomplete (no /usr/bin/env)"
-        !prootBinary().isFile -> "proot binary is missing from the APK (libproot_exec.so)"
-        !prootLoader().isFile -> "proot loader is missing from the APK (libproot_loader.so)"
+        !prootBinary().isFile ->
+            if (bundled) "proot binary is missing from the APK (libproot_exec.so)"
+            else "The proot bundle is not downloaded yet"
+        !prootLoader().isFile ->
+            if (bundled) "proot loader is missing from the APK (libproot_loader.so)"
+            else "The downloaded proot bundle has no loader"
+        !File(linuxDir, "bin/sh").isFile -> "The Ubuntu rootfs is not installed"
+        !File(linuxDir, "usr/bin/env").isFile -> "The Ubuntu rootfs is incomplete (no /usr/bin/env)"
         else -> "ready"
     }
 
@@ -181,7 +191,7 @@ class ProotRuntime(
                 environment()["PROOT_LOADER"] = prootLoader().absolutePath
                 environment()["PROOT_TMP_DIR"] = tempDir.absolutePath
                 environment()["TMPDIR"] = tempDir.absolutePath
-                environment()["LD_LIBRARY_PATH"] = nativeLibraryDir.absolutePath
+                environment()["LD_LIBRARY_PATH"] = libraryDir().absolutePath
                 if (compatMode()) {
                     environment()["PROOT_NO_SECCOMP"] = "1"
                 }
@@ -193,9 +203,10 @@ class ProotRuntime(
         } catch (e: Exception) {
             return@withContext TaskResult(
                 ok = false,
-                stderr = "Cannot start proot: ${e.message}",
+                stderr = "Cannot start proot: ${e.message}" + if (bundled) "" else "\n\n$EXEC_BLOCKED_HINT",
                 exitCode = 127,
                 runtime = RuntimeKind.PROOT,
+                note = if (bundled) "" else "downloaded binary",
             )
         }
 
@@ -213,28 +224,33 @@ class ProotRuntime(
         outThread.join(2000)
         errThread.join(2000)
 
+        val exit = if (finished) process.exitValue() else 124
+        val blocked = !bundled && (exit == 126 || exit == 127)
         TaskResult(
-            ok = finished && process.exitValue() == 0,
+            ok = finished && exit == 0,
             stdout = out.toString().take(LAST_CHARS),
-            stderr = err.toString().take(LAST_CHARS),
-            exitCode = if (finished) process.exitValue() else 124,
+            stderr = err.toString().take(LAST_CHARS) + if (blocked) "\n\n$EXEC_BLOCKED_HINT" else "",
+            exitCode = exit,
             runtime = RuntimeKind.PROOT,
-            note = if (!finished) "timed out after ${timeoutSeconds}s" else "",
+            note = when {
+                !finished -> "timed out after ${timeoutSeconds}s"
+                blocked -> "the system blocked the downloaded binary"
+                else -> ""
+            },
         )
     }
 
     companion object {
         /**
-         * The FOSS flavor cannot exec a downloaded proot binary either: Android
-         * 10 and later refuse execve() on files in app data, and F-Droid does
-         * not accept prebuilt binaries in the APK. So the local shell exists
-         * only in the direct build, and this text says so plainly.
+         * Android 10 and later refuse execve() on a file in app data. The FOSS
+         * build downloads proot to filesDir, so the system may stop it. The app
+         * says that plainly instead of failing without a reason.
          */
-        const val NO_SHELL_IN_FOSS =
-            "This F-Droid build has no local shell. F-Droid does not accept prebuilt " +
-                "binaries, and Android blocks running a downloaded binary, so proot is " +
-                "only in the Direct APK. Use the legal tools, the model, or an MCP server " +
-                "here; use the Direct build for Python, pandoc and DOCX work."
+        const val EXEC_BLOCKED_HINT =
+            "The download is verified and unpacked, but Android refused to run it. " +
+                "Android 10 and later block execve() on files in app storage, so a " +
+                "downloaded proot can only start on Android 8 or 9. On a newer phone use " +
+                "the Direct APK for the local shell, or an MCP server for code tools."
 
         private const val PROOT_EXEC = "libproot_exec.so"
         private const val PROOT_LOADER = "libproot_loader.so"

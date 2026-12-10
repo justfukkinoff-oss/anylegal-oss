@@ -3,18 +3,24 @@ name: android-arm64
 # Two arm64 builds of one codebase:
 #   direct - bundles proot, has the local Ubuntu shell, sideload / F-Droid repo
 #   foss   - no prebuilt binaries, builds with no signing secrets, F-Droid main
+#
+# The proot bundle and the rootfs are release assets that the foss build
+# downloads on request. Each is rebuilt only when its own script changes, so
+# the SHA-256 values pinned in android/.../ProotBundle.kt stay valid.
 on:
   push:
     branches: [main]
     paths:
       - 'android/**'
       - 'scripts/build-rootfs.sh'
+      - 'scripts/build-proot-bundle.sh'
       - '.github/workflows/android.yml'
   pull_request:
     branches: [main]
     paths:
       - 'android/**'
       - 'scripts/build-rootfs.sh'
+      - 'scripts/build-proot-bundle.sh'
       - '.github/workflows/android.yml'
   workflow_dispatch:
   release:
@@ -28,10 +34,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  proot:
+    name: proot bundle (arm64)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'release' ||
+      (github.event_name == 'push' &&
+       contains(github.event.head_commit.modified, 'scripts/build-proot-bundle.sh'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the bundle
+        run: |
+          sudo apt-get update -o Acquire::Retries=5 || true
+          sudo apt-get install -y --no-install-recommends binutils xz-utils
+          bash scripts/build-proot-bundle.sh "$PWD/out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anylegal-proot-arm64
+          path: |
+            out/anylegal-proot-arm64.tar.gz
+            out/anylegal-proot-arm64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+
   rootfs:
     name: Ubuntu arm64 rootfs
     # Pinned: on 26.04 qemu-user-static is only a virtual package, and the
     # handler names move between releases. 24.04 is the tested image.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'release' ||
+      (github.event_name == 'push' &&
+       contains(github.event.head_commit.modified, 'scripts/build-rootfs.sh'))
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -74,7 +112,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: anylegal-rootfs-arm64
-          path: out/anylegal-rootfs-arm64.tar.gz
+          path: |
+            out/anylegal-rootfs-arm64.tar.gz
+            out/anylegal-rootfs-arm64.tar.gz.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -152,6 +192,14 @@ jobs:
           if ! unzip -l "out/$NAME" | grep -q 'lib/arm64-v8a/libanylegal_abi.so'; then
             echo "Missing the source-built arm64 library"; exit 1
           fi
+          # Neither APK may carry a rootfs payload, and the foss APK may not
+          # carry the proot libraries either.
+          if unzip -l "out/$NAME" | grep -q 'rootfs'; then
+            echo "APK must not carry a rootfs"; exit 1
+          fi
+          if [ "${{ matrix.flavor }}" = "foss" ] && unzip -l "out/$NAME" | grep -qE 'libtalloc|libandroid-shmem'; then
+            echo "FOSS APK must not carry proot libraries"; exit 1
+          fi
           cd out
           sha256sum "$NAME" | tee "$NAME.sha256"
           ls -lh
@@ -166,9 +214,13 @@ jobs:
           retention-days: 30
 
   publish:
-    name: Publish both APKs and the rootfs
-    needs: [rootfs, apk]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    name: Publish APKs and assets
+    needs: [apk, proot, rootfs]
+    if: >-
+      always() &&
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      needs.apk.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -179,7 +231,17 @@ jobs:
         with:
           name: apk-foss
           path: dist
+
       - uses: actions/download-artifact@v4
+        id: proot
+        continue-on-error: true
+        with:
+          name: anylegal-proot-arm64
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        id: rootfs
+        continue-on-error: true
         with:
           name: anylegal-rootfs-arm64
           path: dist
@@ -187,7 +249,7 @@ jobs:
       - name: List assets
         run: ls -lh dist
 
-      - name: Publish rolling release
+      - name: Publish the two APKs
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
@@ -196,21 +258,43 @@ jobs:
             Assistant for pro se US criminal defense and federal habeas corpus
             (28 U.S.C. § 2254 and § 2255). arm64 devices only.
 
-            **AnyLegal-ProSe-arm64.apk** — Direct build. Includes proot, so it
-            also runs an optional Ubuntu rootfs with Python, pandoc and
-            python-docx. Install the APK, then use the Shell tab to download
+            **AnyLegal-ProSe-arm64.apk** — Direct build. proot is inside the
+            APK, so the optional Ubuntu shell works on every Android version.
+            Install it, then use the Shell tab to download
             anylegal-rootfs-arm64.tar.gz.
 
             **AnyLegal-ProSe-arm64-foss.apk** — F-Droid build. No prebuilt
-            binaries. The legal tools, model chat, workspace and MCP tools work;
-            the local shell does not, and the app says so.
+            binaries in the APK. The Shell tab offers a user-initiated download
+            of anylegal-proot-arm64.tar.gz and anylegal-rootfs-arm64.tar.gz,
+            each checked against a SHA-256 pinned in the app source before it is
+            unpacked. In the meantime the legal tools, model chat, workspace and
+            MCP tools all work.
 
-            Both files share versionCode 2 and versionName 0.2.0.
+            Both APKs share versionCode 2 and versionName 0.2.0.
           files: |
             dist/AnyLegal-ProSe-arm64.apk
             dist/AnyLegal-ProSe-arm64.apk.sha256
             dist/AnyLegal-ProSe-arm64-foss.apk
             dist/AnyLegal-ProSe-arm64-foss.apk.sha256
-            dist/anylegal-rootfs-arm64.tar.gz
           fail_on_unmatched_files: true
           make_latest: true
+
+      - name: Publish the proot bundle
+        if: steps.proot.outcome == 'success'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          files: |
+            dist/anylegal-proot-arm64.tar.gz
+            dist/anylegal-proot-arm64.tar.gz.sha256
+          fail_on_unmatched_files: true
+
+      - name: Publish the rootfs
+        if: steps.rootfs.outcome == 'success'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          files: |
+            dist/anylegal-rootfs-arm64.tar.gz
+            dist/anylegal-rootfs-arm64.tar.gz.sha256
+          fail_on_unmatched_files: true

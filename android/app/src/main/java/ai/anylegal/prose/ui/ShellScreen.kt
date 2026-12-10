@@ -1,6 +1,7 @@
 package ai.anylegal.prose.ui
 
-import ai.anylegal.prose.runtime.InstallProgress
+import ai.anylegal.prose.ShellSetup
+import ai.anylegal.prose.runtime.ProotAssets
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,22 +32,17 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ShellScreen(
     bundled: Boolean,
+    setup: ShellSetup,
     installed: Boolean,
     status: String,
-    progress: InstallProgress?,
     installing: Boolean,
     output: String,
     busy: Boolean,
-    onInstall: () -> Unit,
+    onDownload: () -> Unit,
     onRemove: () -> Unit,
     onRun: (String) -> Unit,
 ) {
     var command by remember { mutableStateOf("python3 -V && uname -m") }
-
-    if (!bundled) {
-        FossShellNotice()
-        return
-    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
@@ -54,123 +50,170 @@ fun ShellScreen(
     ) {
         Text("Ubuntu shell (proot)", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Optional download. Gives the agent Python, Node, python-docx, pandoc and lxml " +
-                "inside an Ubuntu arm64 rootfs. No root, no Docker. About 400 MB on disk.",
+            if (bundled) {
+                "proot is inside this APK. Download the Ubuntu arm64 rootfs once, then run " +
+                    "Python, pandoc and python-docx inside it. No root, no Docker."
+            } else {
+                "This F-Droid build carries no binaries. Download the proot bundle and the " +
+                    "Ubuntu arm64 rootfs here: the app checks each file against a SHA-256 that is " +
+                    "pinned in the source before it unpacks anything."
+            },
             style = MaterialTheme.typography.bodySmall,
         )
 
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (installed) "Status: installed" else "Status: $status")
-                if (installing) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text(
-                        progress?.let { "${it.stage} ${it.detail}".trim() } ?: "starting",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    if (progress != null && progress.percent >= 0) {
-                        Text("${progress.percent}%", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onInstall, enabled = !installing) {
-                        Text(if (installed) "Reinstall" else "Download Ubuntu rootfs")
-                    }
-                    OutlinedButton(onClick = onRemove, enabled = installed && !installing) {
-                        Text("Remove")
-                    }
-                }
-            }
-        }
-
-        Text("Run a command", style = MaterialTheme.typography.titleSmall)
-        OutlinedTextField(
-            value = command,
-            onValueChange = { command = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("command") },
-            maxLines = 3,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { onRun(command) },
-                enabled = installed && !busy && command.isNotBlank(),
-            ) { Text("Run") }
-            TextButton(onClick = { command = "apt-get update && apt-get install -y pandoc" }) {
-                Text("pandoc")
-            }
-            TextButton(onClick = { command = "python3 -c \"import docx, lxml; print('docx ok')\"" }) {
-                Text("check libs")
-            }
-        }
-
-        Text("Output", style = MaterialTheme.typography.titleSmall)
-        Card(Modifier.fillMaxWidth().height(280.dp)) {
-            Text(
-                output.ifBlank { "(no output yet)" },
-                modifier = Modifier.fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .horizontalScroll(rememberScrollState())
-                    .padding(8.dp),
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
+        when (setup) {
+            is ShellSetup.Downloading -> DownloadCard(setup)
+            is ShellSetup.Error -> ErrorCard(setup, onDownload)
+            ShellSetup.Ready -> ReadyCard(bundled, onRemove)
+            ShellSetup.Absent -> AbsentCard(
+                bundled = bundled,
+                status = status,
+                installed = installed,
+                installing = installing,
+                onDownload = onDownload,
             )
         }
 
-        Text(
-            "The shell has no sandbox beyond the app's own storage. Do not run code you do not trust: " +
-                "it can read the app's files and reach the network.",
-            style = MaterialTheme.typography.labelSmall,
-        )
+        if (installed) {
+            Text("Run a command", style = MaterialTheme.typography.titleSmall)
+            OutlinedTextField(
+                value = command,
+                onValueChange = { command = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("command") },
+                maxLines = 3,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onRun(command) },
+                    enabled = !busy && command.isNotBlank(),
+                ) { Text("Run") }
+                TextButton(onClick = { command = "apt-get update && apt-get install -y pandoc" }) {
+                    Text("pandoc")
+                }
+                TextButton(onClick = { command = "python3 -c \"import docx, lxml; print('docx ok')\"" }) {
+                    Text("check libs")
+                }
+            }
+
+            Text("Output", style = MaterialTheme.typography.titleSmall)
+            Card(Modifier.fillMaxWidth().height(260.dp)) {
+                Text(
+                    output.ifBlank { "(no output yet)" },
+                    modifier = Modifier.fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState())
+                        .padding(8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+
+            Text(
+                "The shell has no sandbox beyond the app's own storage. Do not run code you do not trust: " +
+                    "it can read the app's files and reach the network.",
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
     }
 }
 
-/**
- * Shown by the F-Droid flavor, which carries no proot binary and no rootfs.
- * It says what is missing, why, and what still works, so the app degrades in
- * an explainable way instead of failing silently.
- */
 @Composable
-private fun FossShellNotice() {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text("Ubuntu shell", style = MaterialTheme.typography.titleMedium)
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Not available in this build", style = MaterialTheme.typography.titleSmall)
+private fun AbsentCard(
+    bundled: Boolean,
+    status: String,
+    installed: Boolean,
+    installing: Boolean,
+    onDownload: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                if (installed) "Status: installed" else "Status: $status",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            if (!bundled) {
                 Text(
-                    "This is the F-Droid build. It contains no proot binary and no Ubuntu " +
-                        "rootfs, because F-Droid does not accept prebuilt binaries in the APK. " +
-                        "Android also blocks a downloaded binary from running, so fetching proot " +
-                        "at run time cannot work on Android 10 or later.",
+                    "proot bundle " + ProotAssets.megabytes(ProotAssets.PROOT_SIZE_BYTES) +
+                        ", Ubuntu rootfs " + ProotAssets.megabytes(ProotAssets.ROOTFS_SIZE_BYTES) +
+                        ". Both are arm64 only.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    "For a local Python and pandoc shell, install the Direct APK from the same " +
-                        "release page. Both builds share every other feature.",
-                    style = MaterialTheme.typography.bodySmall,
+                    "Expected SHA-256: proot " + ProotAssets.PROOT_SHA256.take(16) + "…, rootfs " +
+                        ProotAssets.ROOTFS_SHA256.take(16) + "… A mismatch stops the install and " +
+                        "nothing is unpacked.",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            Button(onClick = onDownload, enabled = !installing) {
+                Text(
+                    when {
+                        bundled && installed -> "Reinstall rootfs"
+                        bundled -> "Download Ubuntu rootfs"
+                        else -> "Download proot bundle and rootfs"
+                    }
+                )
+            }
+            if (!bundled) {
+                Text(
+                    "Note: Android 10 and later refuse to start a binary from app storage. The " +
+                        "download still verifies and unpacks, and the app reports the exact result " +
+                        "if the system blocks proot. The Direct APK has proot inside the APK and works " +
+                        "on every version.",
+                    style = MaterialTheme.typography.labelSmall,
                 )
             }
         }
+    }
+}
 
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("What works here", style = MaterialTheme.typography.titleSmall)
-                Text("• Habeas deadline and gate screen, offline, no key needed", style = MaterialTheme.typography.bodySmall)
-                Text("• Model chat for criminal defense and § 2254 / § 2255 work", style = MaterialTheme.typography.bodySmall)
-                Text("• Workspace notes and drafts saved on the device", style = MaterialTheme.typography.bodySmall)
-                Text(
-                    "• Code and document tools through an MCP server set in Settings",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+@Composable
+private fun DownloadCard(state: ShellSetup.Downloading) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Downloading", style = MaterialTheme.typography.titleSmall)
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(state.stage, style = MaterialTheme.typography.bodySmall)
+            if (state.percent >= 0) {
+                Text("${state.percent}%", style = MaterialTheme.typography.labelSmall)
             }
+            Text(
+                "Each file is checked against its pinned SHA-256 before it is unpacked.",
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
+    }
+}
 
-        Text(
-            "Nothing leaves this device except the model and MCP calls you configure.",
-            style = MaterialTheme.typography.labelSmall,
-        )
+@Composable
+private fun ErrorCard(state: ShellSetup.Error, onDownload: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Download stopped", style = MaterialTheme.typography.titleSmall)
+            Text(state.message, style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onDownload) { Text("Try again") }
+            }
+            Text(
+                "The legal tools, the model and MCP still work without the shell.",
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReadyCard(bundled: Boolean, onRemove: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Status: ready", style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (bundled) "proot (from the APK) and the Ubuntu rootfs are in place."
+                else "proot bundle and Ubuntu rootfs downloaded, verified and unpacked.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(onClick = onRemove) { Text("Remove downloaded files") }
+        }
     }
 }

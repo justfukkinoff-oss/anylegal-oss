@@ -6,59 +6,80 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 data class InstallProgress(val stage: String, val detail: String = "", val percent: Int = -1)
 
+/** The downloaded bytes did not match the SHA-256 pinned in the app source. */
+class ChecksumMismatchException(val expected: String, val actual: String) : Exception(
+    "Checksum mismatch. Expected $expected but the download was $actual. " +
+        "Nothing was extracted or used. Try again, or download the asset manually from the release page."
+)
+
 /**
- * Downloads a rootfs tarball and unpacks it into the app private directory.
+ * Downloads a tarball and unpacks it into the app private directory.
  *
- * The archive is a plain `tar.gz` of an arm64 Ubuntu base rootfs, built by
- * .github/workflows/android.yml. It is fetched from the GitHub release, so the
- * APK stays small and the shell is an optional download.
+ * The archive is a plain `tar.gz` built by .github/workflows/android.yml and
+ * published on the GitHub release. Every download can be verified against a
+ * SHA-256 that is pinned in the source before anything is extracted.
  */
 class RootfsInstaller(
     private val runtime: ProotRuntime,
     private val cacheDir: File,
 ) {
 
-    suspend fun install(url: String, onProgress: (InstallProgress) -> Unit): Unit =
-        withContext(Dispatchers.IO) {
-            require(url.isNotBlank()) { "Rootfs URL is empty" }
-            val temp = File(cacheDir, "rootfs-download").apply { mkdirs() }
-            val archive = File(temp, "rootfs.tar.gz")
-            val staging = File(temp, "rootfs-staging")
-            staging.deleteRecursively()
-            staging.mkdirs()
-            try {
-                download(url, archive, onProgress)
-                onProgress(InstallProgress("extracting", "unpacking Ubuntu rootfs"))
-                var count = 0
-                extract(archive, staging) { name ->
-                    count++
-                    if (count % 400 == 0) onProgress(InstallProgress("extracting", name))
-                }
-                onProgress(InstallProgress("patching", "writing resolv.conf and group ids"))
-                patch(staging)
-                runtime.linuxDir.deleteRecursively()
-                if (!staging.renameTo(runtime.linuxDir)) {
-                    staging.copyRecursively(runtime.linuxDir, overwrite = true)
-                    staging.deleteRecursively()
-                }
-                onProgress(InstallProgress("installed", "Ubuntu rootfs ready", 100))
-            } finally {
-                archive.delete()
+    suspend fun install(
+        url: String,
+        expectedSha256: String? = null,
+        onProgress: (InstallProgress) -> Unit,
+    ): Unit = withContext(Dispatchers.IO) {
+        require(url.isNotBlank()) { "Rootfs URL is empty" }
+        val temp = File(cacheDir, "rootfs-download").apply { mkdirs() }
+        val archive = File(temp, "rootfs.tar.gz")
+        val staging = File(temp, "rootfs-staging")
+        staging.deleteRecursively()
+        staging.mkdirs()
+        try {
+            fetch(url, expectedSha256, archive, onProgress)
+            onProgress(InstallProgress("extracting", "unpacking Ubuntu rootfs"))
+            var count = 0
+            extractTar(archive, staging) { name ->
+                count++
+                if (count % 400 == 0) onProgress(InstallProgress("extracting", name))
+            }
+            onProgress(InstallProgress("patching", "writing resolv.conf and group ids"))
+            patch(staging)
+            runtime.linuxDir.deleteRecursively()
+            if (!staging.renameTo(runtime.linuxDir)) {
+                staging.copyRecursively(runtime.linuxDir, overwrite = true)
                 staging.deleteRecursively()
             }
+            onProgress(InstallProgress("installed", "Ubuntu rootfs ready", 100))
+        } finally {
+            archive.delete()
+            staging.deleteRecursively()
         }
+    }
 
     fun uninstall() {
         runtime.linuxDir.deleteRecursively()
     }
 
-    private fun download(url: String, target: File, onProgress: (InstallProgress) -> Unit) {
+    /**
+     * Download [url] to [target] and verify it against [expectedSha256] when one
+     * is given. Returns the SHA-256 of what was written. Throws before anything
+     * else touches the file when the digest does not match.
+     */
+    suspend fun fetch(
+        url: String,
+        expectedSha256: String?,
+        target: File,
+        onProgress: (InstallProgress) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        val digest = MessageDigest.getInstance("SHA-256")
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = 30_000
         connection.readTimeout = 120_000
@@ -66,7 +87,7 @@ class RootfsInstaller(
         connection.setRequestProperty("User-Agent", "AnyLegalProSe-Android")
         try {
             val code = connection.responseCode
-            require(code in 200..299) { "Rootfs download failed: HTTP $code" }
+            require(code in 200..299) { "Download failed: HTTP $code for $url" }
             val total = connection.contentLengthLong
             connection.inputStream.use { input ->
                 target.outputStream().use { output ->
@@ -77,6 +98,7 @@ class RootfsInstaller(
                         val n = input.read(buffer)
                         if (n < 0) break
                         output.write(buffer, 0, n)
+                        digest.update(buffer, 0, n)
                         read += n
                         if (read - lastReport >= 2 * 1024 * 1024 || (total > 0 && read == total)) {
                             lastReport = read
@@ -84,7 +106,8 @@ class RootfsInstaller(
                             onProgress(
                                 InstallProgress(
                                     stage = "downloading",
-                                    detail = "${read / 1_048_576} MB" + if (total > 0) " of ${total / 1_048_576} MB" else "",
+                                    detail = "${read / 1_048_576} MB" +
+                                        if (total > 0) " of ${total / 1_048_576} MB" else "",
                                     percent = percent,
                                 )
                             )
@@ -95,9 +118,18 @@ class RootfsInstaller(
         } finally {
             connection.disconnect()
         }
+
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        if (expectedSha256 != null && !expectedSha256.equals(actual, ignoreCase = true)) {
+            target.delete()
+            throw ChecksumMismatchException(expectedSha256.lowercase(), actual)
+        }
+        onProgress(InstallProgress("verified", "sha256 $actual", 100))
+        actual
     }
 
-    private fun extract(archive: File, targetDir: File, onEntry: (String) -> Unit) {
+    /** Unpack a `.tar.gz` rootfs-style archive into [targetDir], keeping modes and links. */
+    fun extractTar(archive: File, targetDir: File, onEntry: (String) -> Unit) {
         GZIPInputStream(BufferedInputStream(archive.inputStream())).use { input ->
             val header = ByteArray(512)
             var longName: String? = null
@@ -156,7 +188,7 @@ class RootfsInstaller(
                             Files.createSymbolicLink(out.toPath(), File(linkName).toPath())
                         }
                     }
-                    '3', '4' -> Unit // character and block devices are not needed in the rootfs
+                    '3', '4' -> Unit // character and block devices are not needed
                     '1' -> {
                         out.parentFile?.mkdirs()
                         val source = File(targetDir, linkName.trimStart('.', '/'))

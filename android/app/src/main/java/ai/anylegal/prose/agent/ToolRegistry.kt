@@ -238,7 +238,7 @@ class ToolRegistry(
 
     private companion object {
         const val NOT_INSTALLED =
-            "The Ubuntu shell is not installed. Ask the user to open the Shell tab and download " +
-                "the rootfs, or do the task with the native legal tools."
+            "The Ubuntu shell is not ready. Ask the user to open the Shell tab and download it, " +
+                "or do the task with the native legal tools. The legal tools always work."
     }
 }
