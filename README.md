@@ -19,24 +19,40 @@ Two front ends ship from this repo:
 - **Local logs, no telemetry** — backend writes structured logs to `logs/anylegal_oss.log`; chat sessions optionally write JSONL transcripts to `anylegal_sessions/<session_id>.jsonl`. Nothing leaves the box except calls to the LLM provider you configure.
 - **Tracked-change DOCX editing** — surgical OOXML edits via `edit_document` for redlines, comments, accept/reject — backed by LibreOffice for finalization.
 
-## Android app (direct APK / F-Droid)
+## Android app (two builds, one codebase)
 
-64-bit ARM only. Not built for Google Play: the app downloads an Ubuntu arm64 rootfs and runs it with proot, which Play does not allow.
+64-bit ARM only. Not built for Google Play: the Direct build runs an Ubuntu arm64 rootfs with proot, which Play does not allow.
+
+| | `direct` | `foss` |
+|---|---|---|
+| proot bundled | yes (in `jniLibs`, fetched at build time) | no |
+| local Ubuntu shell | yes | no, the tab explains why |
+| legal tools, chat, workspace, MCP | yes | yes |
+| signing secrets needed | optional | none |
+| store | GitHub release, sideload | F-Droid (`metadata/` in this repo) |
+
+The only native code in the `foss` build is `libanylegal_abi.so`, compiled from `android/app/src/main/cpp`. That keeps the APK arm64-only and free of prebuilt binaries.
 
 ```bash
-# 1. proot binaries into jniLibs (needs curl, ar, patchelf)
+# Direct build: proot binaries into the direct flavor (needs curl, ar, patchelf)
 bash android/scripts/fetch-proot.sh
+cd android && ./gradlew assembleDirectRelease
+# -> app/build/outputs/apk/direct/release/app-direct-release.apk
 
-# 2. APK
-cd android && ./gradlew assembleRelease
-# -> app/build/outputs/apk/release/app-release.apk
+# F-Droid build: no downloads, no secrets
+cd android && ./gradlew assembleFossRelease
+# -> app/build/outputs/apk/foss/release/app-foss-release.apk
 ```
 
-GitHub Actions builds both the APK and the rootfs and attaches them to the rolling release `android-latest`: [`.github/workflows/android.yml`](.github/workflows/android.yml). Run the workflow from the Actions tab, then install `AnyLegal-ProSe-arm64.apk` and download `anylegal-rootfs-arm64.tar.gz` from the Shell tab.
+GitHub Actions builds both APKs and the rootfs, then attaches all of them to the rolling release `android-latest`: [`.github/workflows/android.yml`](.github/workflows/android.yml). Assets: `AnyLegal-ProSe-arm64.apk` (direct), `AnyLegal-ProSe-arm64-foss.apk` (F-Droid), `anylegal-rootfs-arm64.tar.gz`.
 
-What works without the rootfs: the chat agent, the AEDPA deadline calculator, the habeas gate screen, and the skills. What needs the rootfs: Python, Node, pandoc, python-docx, PDF text extraction.
+What works without the rootfs: the chat agent, the AEDPA deadline calculator, the habeas gate screen, the workspace and the skills. What needs the rootfs: Python, Node, pandoc, python-docx, PDF text extraction. The `foss` build has no rootfs at all.
 
-Docker is replaced by four task drivers, chosen per task: **native** (Kotlin, offline), **proot** (Ubuntu rootfs), **remote API** (OpenAI-compatible), **MCP** (HTTP). The server keeps Docker; the Android build never calls it.
+Docker is replaced by four task drivers, chosen per task: **native** (Kotlin, offline), **proot** (Ubuntu rootfs, direct build only), **remote API** (OpenAI-compatible), **MCP** (HTTP). The server keeps Docker; the Android build never calls it.
+
+### F-Droid submission
+
+The listing lives in [`metadata/`](metadata): `ai.anylegal.prose.yml`, the `en-US` fastlane text, and a changelog per versionCode. Only the `foss` flavor is submitted. The steps left for a human: open a merge request against [fdroiddata](https://gitlab.com/fdroid/fdroiddata) pointing at this repo, and confirm that the LICENSE-ADDITIONAL-TERMS.md thresholds are acceptable to the reviewers.
 
 ## Quick Start
 

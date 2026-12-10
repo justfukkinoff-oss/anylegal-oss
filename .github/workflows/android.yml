@@ -1,7 +1,8 @@
 name: android-arm64
 
-# Direct APK / F-Droid track. No Play policy applies: the app downloads an
-# Ubuntu rootfs and runs it with proot, which Play would not allow.
+# Two arm64 builds of one codebase:
+#   direct - bundles proot, has the local Ubuntu shell, sideload / F-Droid repo
+#   foss   - no prebuilt binaries, builds with no signing secrets, F-Droid main
 on:
   push:
     branches: [main]
@@ -78,9 +79,13 @@ jobs:
           retention-days: 30
 
   apk:
-    name: Arm64 APK
+    name: Arm64 APK (${{ matrix.flavor }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [direct, foss]
     steps:
       - uses: actions/checkout@v4
 
@@ -90,13 +95,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK, NDK and CMake
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-34 build-tools;34.0.0'
+          packages: 'platforms;android-34 build-tools;34.0.0 ndk;26.1.10909125 cmake;3.22.1'
           accept-android-sdk-licenses: true
 
-      - name: Fetch proot binaries into jniLibs
+      # Only the direct flavor carries proot. The foss flavor must stay free of
+      # prebuilt binaries, so this step is skipped for it.
+      - name: Fetch proot binaries into the direct flavor
+        if: matrix.flavor == 'direct'
         run: |
           sudo apt-get update -o Acquire::Retries=5 || true
           sudo apt-get install -y --no-install-recommends patchelf unzip
@@ -105,48 +113,79 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Assemble release APK
+      - name: Assemble ${{ matrix.flavor }} release APK
         working-directory: android
         env:
+          # Absent secrets mean debug signing. The foss job therefore builds
+          # with no signing secrets at all.
           ANYLEGAL_KEYSTORE: ${{ secrets.ANYLEGAL_KEYSTORE }}
           ANYLEGAL_KEYSTORE_PASSWORD: ${{ secrets.ANYLEGAL_KEYSTORE_PASSWORD }}
           ANYLEGAL_KEY_ALIAS: ${{ secrets.ANYLEGAL_KEY_ALIAS }}
           ANYLEGAL_KEY_PASSWORD: ${{ secrets.ANYLEGAL_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assemble${{ matrix.flavor == 'direct' && 'Direct' || 'Foss' }}Release --no-daemon --stacktrace
 
-      - name: Name the artifact
+      - name: Name the artifact and guard the flavor contents
         run: |
+          set -eu
           mkdir -p out
-          cp android/app/build/outputs/apk/release/app-release.apk out/AnyLegal-ProSe-arm64.apk
+          if [ "${{ matrix.flavor }}" = "direct" ]; then
+            SRC=app/build/outputs/apk/direct/release/app-direct-release.apk
+            NAME=AnyLegal-ProSe-arm64.apk
+          else
+            SRC=app/build/outputs/apk/foss/release/app-foss-release.apk
+            NAME=AnyLegal-ProSe-arm64-foss.apk
+          fi
+          cd android
+          cp "$SRC" "../out/$NAME"
+          cd ..
+          if unzip -l "out/$NAME" | grep -q 'libproot'; then
+            if [ "${{ matrix.flavor }}" = "foss" ]; then
+              echo "FOSS APK must not contain proot binaries"; exit 1
+            fi
+          else
+            if [ "${{ matrix.flavor }}" = "direct" ]; then
+              echo "Direct APK must contain proot binaries"; exit 1
+            fi
+          fi
+          if ! unzip -l "out/$NAME" | grep -q 'lib/arm64-v8a/libanylegal_abi.so'; then
+            echo "Missing the source-built arm64 library"; exit 1
+          fi
           cd out
-          sha256sum AnyLegal-ProSe-arm64.apk | tee AnyLegal-ProSe-arm64.apk.sha256
+          sha256sum "$NAME" | tee "$NAME.sha256"
           ls -lh
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AnyLegal-ProSe-arm64-apk
+          name: apk-${{ matrix.flavor }}
           path: |
-            out/AnyLegal-ProSe-arm64.apk
-            out/AnyLegal-ProSe-arm64.apk.sha256
+            out/AnyLegal-ProSe-arm64*.apk
+            out/AnyLegal-ProSe-arm64*.apk.sha256
           if-no-files-found: error
           retention-days: 30
 
   publish:
-    name: Attach APK and rootfs to the rolling release
+    name: Publish both APKs and the rootfs
     needs: [rootfs, apk]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: AnyLegal-ProSe-arm64-apk
+          name: apk-direct
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk-foss
           path: dist
       - uses: actions/download-artifact@v4
         with:
           name: anylegal-rootfs-arm64
           path: dist
+
+      - name: List assets
+        run: ls -lh dist
 
       - name: Publish rolling release
         uses: softprops/action-gh-release@v2
@@ -154,14 +193,24 @@ jobs:
           tag_name: android-latest
           name: AnyLegal Pro Se — arm64
           body: |
-            Direct-install arm64 APK. Sideload it, or add the repo to F-Droid.
+            Assistant for pro se US criminal defense and federal habeas corpus
+            (28 U.S.C. § 2254 and § 2255). arm64 devices only.
 
-            Install the APK, then open the Shell tab and download the Ubuntu
-            rootfs (anylegal-rootfs-arm64.tar.gz) to enable Python, pandoc and
-            document tooling. The legal calculators work without it.
+            **AnyLegal-ProSe-arm64.apk** — Direct build. Includes proot, so it
+            also runs an optional Ubuntu rootfs with Python, pandoc and
+            python-docx. Install the APK, then use the Shell tab to download
+            anylegal-rootfs-arm64.tar.gz.
+
+            **AnyLegal-ProSe-arm64-foss.apk** — F-Droid build. No prebuilt
+            binaries. The legal tools, model chat, workspace and MCP tools work;
+            the local shell does not, and the app says so.
+
+            Both files share versionCode 2 and versionName 0.2.0.
           files: |
             dist/AnyLegal-ProSe-arm64.apk
             dist/AnyLegal-ProSe-arm64.apk.sha256
+            dist/AnyLegal-ProSe-arm64-foss.apk
+            dist/AnyLegal-ProSe-arm64-foss.apk.sha256
             dist/anylegal-rootfs-arm64.tar.gz
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
           make_latest: true

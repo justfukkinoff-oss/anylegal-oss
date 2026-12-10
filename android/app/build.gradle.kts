@@ -1,13 +1,17 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
+// One version for every flavor. F-Droid reads versionCode/versionName from this
+// file, so both APKs always agree.
+val appVersionCode = 2
+val appVersionName = "0.2.0"
+
 // An unset GitHub secret arrives as an empty string, and file("") is the
 // project directory, which exists. Treat blank as absent so CI falls back to
 // the debug key instead of building a release keystore with no passwords.
+// The foss flavor must build with no secrets at all, which this allows.
 val keystorePath = System.getenv("ANYLEGAL_KEYSTORE")?.trim().orEmpty()
 val keystoreFile: File? = if (keystorePath.isEmpty()) null else file(keystorePath)
 val hasReleaseKeystore = keystoreFile != null && keystoreFile.isFile
@@ -15,23 +19,57 @@ val hasReleaseKeystore = keystoreFile != null && keystoreFile.isFile
 android {
     namespace = "ai.anylegal.prose"
     compileSdk = 34
+    ndkVersion = "26.1.10909125"
 
     defaultConfig {
         applicationId = "ai.anylegal.prose"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
-        // Direct-APK / F-Droid track: 64-bit ARM only. The bundled proot
-        // binary in jniLibs is aarch64, so other ABIs cannot work anyway.
+        versionCode = appVersionCode
+        versionName = appVersionName
+
+        // 64-bit ARM only. The bundled proot binary (direct flavor) is aarch64,
+        // and the small ABI library in src/main/cpp is built for the same ABI.
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
         buildConfigField(
             "String",
             "DEFAULT_ROOTFS_URL",
             "\"https://github.com/justfukkinoff-oss/anylegal-oss/releases/latest/download/anylegal-rootfs-arm64.tar.gz\"",
         )
+
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=c++_static")
+            }
+        }
+    }
+
+    // Two distribution flavors, one codebase. The legal logic, the UI, the
+    // agent and the runtime drivers are identical in both.
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            // proot lives in src/direct/jniLibs/arm64-v8a (downloaded at build
+            // time, never committed) and is started from nativeLibraryDir.
+            buildConfigField("boolean", "BUNDLED_PROOT", "true")
+            buildConfigField("String", "DISTRIBUTION_LABEL", "\"Direct APK\"")
+            resValue("string", "distribution_label", "Direct APK")
+        }
+        create("foss") {
+            dimension = "distribution"
+            // F-Droid builds must contain no prebuilt binaries, so this flavor
+            // carries no proot and no rootfs. The native library here is built
+            // from src/main/cpp, which is source in this repository.
+            buildConfigField("boolean", "BUNDLED_PROOT", "false")
+            buildConfigField("String", "DISTRIBUTION_LABEL", "\"F-Droid (FOSS)\"")
+            resValue("string", "distribution_label", "F-Droid (FOSS)")
+        }
     }
 
     signingConfigs {
@@ -52,17 +90,24 @@ android {
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
-                // No keystore secret configured: sign with the debug key so
-                // the APK installs directly. F-Droid re-signs its own build.
+                // No keystore: sign with the debug key so the APK installs.
+                // F-Droid re-signs its own build with its own key.
                 signingConfigs.getByName("debug")
             }
         }
     }
 
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
     // useLegacyPackaging puts lib*.so in the APK as real files and extracts
     // them to nativeLibraryDir at install time. Android 10+ refuses execve()
-    // on files in app data, so the proot binary must live in jniLibs and be
-    // started from nativeLibraryDir. Without this flag it cannot run.
+    // on files in app data, so proot must live in jniLibs and start from
+    // nativeLibraryDir. Without this flag the direct flavor cannot run proot.
     packaging {
         jniLibs {
             useLegacyPackaging = true

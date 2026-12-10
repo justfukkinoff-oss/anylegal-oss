@@ -1,6 +1,7 @@
 package ai.anylegal.prose.ui
 
 import ai.anylegal.prose.AppViewModel
+import ai.anylegal.prose.BuildInfo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -68,6 +69,7 @@ fun AppRoot(viewModel: AppViewModel) {
                     onOpenSettings = { tab = Tab.Settings },
                 )
                 Tab.Shell -> ShellScreen(
+                    bundled = BuildInfo.bundledProot,
                     installed = installed,
                     status = status,
                     progress = progress,

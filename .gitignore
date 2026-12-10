@@ -69,3 +69,7 @@ Thumbs.db
 
 # AI tool artifacts
 .continue/
+
+# proot binaries for the direct flavor only (fetched by android/scripts/fetch-proot.sh)
+android/app/src/direct/jniLibs/
+android/app/.cxx/

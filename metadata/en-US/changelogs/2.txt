@@ -1,0 +1,6 @@
+* Two builds from one codebase: Direct APK (bundles proot, has the optional Ubuntu shell) and this F-Droid build (no prebuilt binaries).
+* F-Droid build: the legal tools, model chat, workspace and MCP tools work; the Shell tab explains what is missing instead of failing.
+* New: pre-filing habeas gate screen (custody, exhaustion, timeliness, default, second or successive, COA, § 2254(d)).
+* New: notice of appeal date under Fed. R. App. P. 4(b).
+* AEDPA deadline now reports tolling, the mailbox rule and equitable tolling.
+* The app states its build, version and ABI in Settings.

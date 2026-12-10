@@ -1,6 +1,7 @@
 package ai.anylegal.prose.ui
 
 import ai.anylegal.prose.AppSettings
+import ai.anylegal.prose.BuildInfo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -140,7 +141,7 @@ fun SettingsScreen(settings: AppSettings, onSave: (AppSettings) -> Unit) {
             style = MaterialTheme.typography.labelSmall,
         )
         Text(
-            "MIT license with additional terms. Direct APK build, arm64 only.",
+            "MIT license with additional terms. Build: " + BuildInfo.describe(),
             style = MaterialTheme.typography.labelSmall,
         )
     }

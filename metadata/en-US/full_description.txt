@@ -1,0 +1,21 @@
+AnyLegal Pro Se is an offline-first assistant for a self-represented person in the United States. It focuses on two things: criminal defense after arrest, plea or sentencing, and federal habeas corpus under 28 U.S.C. § 2254 for a state prisoner or § 2255 for a federal prisoner.
+
+The statutory work runs on the device. No model call, no network, no cost:
+
+* AEDPA one-year deadline under § 2244(d)(1) or § 2255(f). Trigger A (judgment final, with the 90 days to seek certiorari), B (state-created impediment removed), C (new retroactive right), D (facts discovered). Tolling for a pending state post-conviction application, the mailbox rule and equitable tolling.
+* Notice of appeal date under Fed. R. App. P. 4(b), including the 30-day extension window.
+* A pre-filing gate screen: custody, exhaustion, timeliness, procedural default, the second or successive bar under § 2244(b) or § 2255(h), certificate of appealability under § 2253(c), the § 2254(d) standard, and the § 2254(e)(2) hearing limit. Each gate returns PASS or FAIL with the authority and the next action.
+
+Connect an OpenAI-compatible model to draft the petition, a motion to suppress, a sentencing memorandum or a letter, and to work through a case step by step. An optional MCP server adds tools the phone cannot run, such as citation or court-record lookups.
+
+What this build does not do:
+
+* No local Python or pandoc shell. F-Droid builds contain no prebuilt binaries, and Android blocks a downloaded binary from running, so the Ubuntu shell ships only in the separate Direct APK from the same release page.
+* No legal advice. This is software. Every result says so. Check the current statute, the local rules and the docket before you file.
+* No prediction of an outcome, and no invented citations. Unverified cites are marked "verify".
+
+Device support: 64-bit ARM (arm64-v8a) only. Android 8.0 or later.
+
+Privacy: no telemetry, no analytics. Documents and notes stay in app storage. Text goes out only to the model endpoint and MCP server you configure.
+
+Part of AnyLegal OSS. MIT license with additional terms.

@@ -3,7 +3,8 @@
 This document records the port of AnyLegal OSS to a native Android app, the
 replacement of Docker, and the legal focus of the app.
 
-Status: the app module builds, the toolchain and CI are in place. The proot
+Status: two flavors build from one codebase (`direct` and `foss`), CI publishes
+both arm64 APKs, and the F-Droid metadata tree is in `metadata/`. The proot
 runtime has not been run on a physical device yet. See "Not verified".
 
 ## Decision
@@ -39,6 +40,40 @@ service. On a phone there is no daemon and no namespaces.
 | Python, Node, DOCX build, PDF text | PROOT (rootfs) |
 | Court records, citation lookup, anything networked and specialised | MCP |
 | Reasoning and drafting | REMOTE_API |
+
+## Two flavors
+
+One codebase, two distribution tracks, one versionCode and versionName in
+`android/app/build.gradle.kts`.
+
+| | `direct` | `foss` |
+|---|---|---|
+| proot | bundled in `src/direct/jniLibs` (fetched at build time, never committed) | absent |
+| Ubuntu rootfs | optional download | absent |
+| Shell tab | install and run commands | explains what is missing |
+| Signing | `ANYLEGAL_KEYSTORE*` when set, else debug key | debug key, no secrets needed |
+| Native code | proot libs + `libanylegal_abi.so` | `libanylegal_abi.so` only |
+
+`libanylegal_abi.so` is compiled from `src/main/cpp/abi.c` in every flavor. It
+keeps the APK arm64-only and gives F-Droid a source-built native library, so the
+foss APK is not a blob-carrier.
+
+Why the foss build has no shell at all: F-Droid rejects prebuilt binaries in the
+APK, and Android 10 and later refuse `execve()` on a downloaded file. There is no
+way to run a fetched proot binary from app storage. Building proot from source in
+this repository is the only compliant path that would restore the shell, and that
+is listed in "Next steps".
+
+## F-Droid
+
+`metadata/ai.anylegal.prose.yml` holds the listing fields and the build recipe
+(`subdir: android`, `gradle: - foss`, `ndk: 26.1.10909125`). The text lives in
+`metadata/en-US/`: title, short and full description, plus
+`changelogs/<versionCode>.txt`.
+
+A human still has to open the merge request against fdroiddata and reply to the
+reviewers about `LICENSE-ADDITIONAL-TERMS.md`. F-Droid builds the app itself and
+re-signs it, so our signing secrets never reach them.
 
 ## Modules
 

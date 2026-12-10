@@ -12,7 +12,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEST="${1:-$SCRIPT_DIR/../app/src/main/jniLibs/arm64-v8a}"
+# Only the direct flavor gets these. The foss flavor has no jniLibs directory,
+# so its APK contains no prebuilt binary at all.
+DEST="${1:-$SCRIPT_DIR/../app/src/direct/jniLibs/arm64-v8a}"
 BASE="https://packages.termux.dev/apt/termux-main/pool/main"
 
 PROOT_DEB="$BASE/p/proot/proot_5.1.107.105_aarch64.deb"

@@ -17,7 +17,11 @@ import kotlinx.coroutines.withContext
  * The guest rootfs itself never needs execve: proot loads the guest binaries
  * with ptrace, so `/bin/sh` inside filesDir works on Android 10 and later.
  */
-class ProotRuntime(private val context: Context, private val compatMode: () -> Boolean) : TaskRuntime {
+class ProotRuntime(
+    private val context: Context,
+    private val compatMode: () -> Boolean,
+    private val bundled: Boolean,
+) : TaskRuntime {
 
     override val kind: RuntimeKind = RuntimeKind.PROOT
 
@@ -32,11 +36,13 @@ class ProotRuntime(private val context: Context, private val compatMode: () -> B
     private fun prootLoader(): File = File(nativeLibraryDir, PROOT_LOADER)
 
     fun isInstalled(): Boolean =
-        File(linuxDir, "bin/sh").isFile &&
+        bundled &&
+            File(linuxDir, "bin/sh").isFile &&
             File(linuxDir, "usr/bin/env").isFile &&
             prootBinary().isFile
 
     fun missingReason(): String = when {
+        !bundled -> NO_SHELL_IN_FOSS
         !File(linuxDir, "bin/sh").isFile -> "Ubuntu rootfs is not installed"
         !File(linuxDir, "usr/bin/env").isFile -> "Ubuntu rootfs is incomplete (no /usr/bin/env)"
         !prootBinary().isFile -> "proot binary is missing from the APK (libproot_exec.so)"
@@ -218,6 +224,18 @@ class ProotRuntime(private val context: Context, private val compatMode: () -> B
     }
 
     companion object {
+        /**
+         * The FOSS flavor cannot exec a downloaded proot binary either: Android
+         * 10 and later refuse execve() on files in app data, and F-Droid does
+         * not accept prebuilt binaries in the APK. So the local shell exists
+         * only in the direct build, and this text says so plainly.
+         */
+        const val NO_SHELL_IN_FOSS =
+            "This F-Droid build has no local shell. F-Droid does not accept prebuilt " +
+                "binaries, and Android blocks running a downloaded binary, so proot is " +
+                "only in the Direct APK. Use the legal tools, the model, or an MCP server " +
+                "here; use the Direct build for Python, pandoc and DOCX work."
+
         private const val PROOT_EXEC = "libproot_exec.so"
         private const val PROOT_LOADER = "libproot_loader.so"
         private const val LAST_CHARS = 20000

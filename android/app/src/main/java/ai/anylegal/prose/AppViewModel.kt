@@ -21,7 +21,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _settings = MutableStateFlow(store.load())
     val settings: StateFlow<AppSettings> = _settings
 
-    private val proot = ProotRuntime(application) { _settings.value.compatMode }
+    private val proot = ProotRuntime(application, { _settings.value.compatMode }, BuildConfig.BUNDLED_PROOT)
     private val installer = RootfsInstaller(proot, application.cacheDir)
     private val mcp = McpRuntime { _settings.value.mcpUrl to _settings.value.mcpToken }
     private val registry = ToolRegistry(proot, mcp, proot.workspaceDir)

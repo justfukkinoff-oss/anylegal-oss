@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun ShellScreen(
+    bundled: Boolean,
     installed: Boolean,
     status: String,
     progress: InstallProgress?,
@@ -41,6 +42,11 @@ fun ShellScreen(
     onRun: (String) -> Unit,
 ) {
     var command by remember { mutableStateOf("python3 -V && uname -m") }
+
+    if (!bundled) {
+        FossShellNotice()
+        return
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
@@ -114,6 +120,56 @@ fun ShellScreen(
         Text(
             "The shell has no sandbox beyond the app's own storage. Do not run code you do not trust: " +
                 "it can read the app's files and reach the network.",
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+/**
+ * Shown by the F-Droid flavor, which carries no proot binary and no rootfs.
+ * It says what is missing, why, and what still works, so the app degrades in
+ * an explainable way instead of failing silently.
+ */
+@Composable
+private fun FossShellNotice() {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Ubuntu shell", style = MaterialTheme.typography.titleMedium)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Not available in this build", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "This is the F-Droid build. It contains no proot binary and no Ubuntu " +
+                        "rootfs, because F-Droid does not accept prebuilt binaries in the APK. " +
+                        "Android also blocks a downloaded binary from running, so fetching proot " +
+                        "at run time cannot work on Android 10 or later.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    "For a local Python and pandoc shell, install the Direct APK from the same " +
+                        "release page. Both builds share every other feature.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("What works here", style = MaterialTheme.typography.titleSmall)
+                Text("• Habeas deadline and gate screen, offline, no key needed", style = MaterialTheme.typography.bodySmall)
+                Text("• Model chat for criminal defense and § 2254 / § 2255 work", style = MaterialTheme.typography.bodySmall)
+                Text("• Workspace notes and drafts saved on the device", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "• Code and document tools through an MCP server set in Settings",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        Text(
+            "Nothing leaves this device except the model and MCP calls you configure.",
             style = MaterialTheme.typography.labelSmall,
         )
     }
