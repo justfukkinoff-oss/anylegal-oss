@@ -53,5 +53,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The compose file reads env_file: .env, which is gitignored, so the
+      # validation needs a stand-in from the template.
+      - name: Create .env from the template
+        run: cp .env.example .env
       - name: Validate docker-compose
         run: docker compose -f docker-compose.yml config --quiet
