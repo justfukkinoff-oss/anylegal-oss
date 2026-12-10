@@ -34,19 +34,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install qemu and debootstrap
+      - name: Install qemu-user-static and debootstrap
         run: |
-          # binfmt-support is gone from Ubuntu 24.04, so register qemu-aarch64 by
-          # hand when the package did not do it.
-          sudo apt-get update -o Acquire::Retries=3
-          sudo apt-get install -y -qq --no-install-recommends qemu-user-static debootstrap xz-utils
+          sudo apt-get update -o Acquire::Retries=5 || true
+          sudo apt-get install -y --no-install-recommends qemu-user-static debootstrap xz-utils
+          dpkg -L qemu-user-static | grep aarch64 | head -5 || true
+
+      # Ubuntu 24.04 dropped the binfmt-support package and moved the handlers
+      # to /usr/lib/binfmt.d. Register the packaged definition directly, because
+      # the arm64 second stage cannot run without it.
+      - name: Register the qemu-aarch64 binfmt handler
+        run: |
+          sudo modprobe binfmt_misc || true
+          sudo systemctl restart systemd-binfmt || true
           if [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
-            sudo modprobe binfmt_misc || true
             sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc 2>/dev/null || true
-            printf '%b' ':qemu-aarch64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xb7\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-aarch64-static:F' | sudo tee /proc/sys/fs/binfmt_misc/register
           fi
-          ls /proc/sys/fs/binfmt_misc/ | grep -i qemu || echo 'no qemu binfmt entry'
-          /usr/bin/qemu-aarch64-static --version | head -1
+          if [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ] && [ -f /usr/lib/binfmt.d/qemu-aarch64.conf ]; then
+            sudo tee /proc/sys/fs/binfmt_misc/register < /usr/lib/binfmt.d/qemu-aarch64.conf > /dev/null
+          fi
+          ls /proc/sys/fs/binfmt_misc/ || true
+          test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
 
       - name: Build rootfs tarball
         run: sudo -E bash scripts/build-rootfs.sh "$PWD/out"
@@ -79,8 +87,8 @@ jobs:
 
       - name: Fetch proot binaries into jniLibs
         run: |
-          sudo apt-get update
-          sudo apt-get install -y -qq patchelf unzip
+          sudo apt-get update -o Acquire::Retries=5 || true
+          sudo apt-get install -y --no-install-recommends patchelf unzip
           bash android/scripts/fetch-proot.sh
 
       - name: Set up Gradle
@@ -94,12 +102,8 @@ jobs:
           ANYLEGAL_KEY_ALIAS: ${{ secrets.ANYLEGAL_KEY_ALIAS }}
           ANYLEGAL_KEY_PASSWORD: ${{ secrets.ANYLEGAL_KEY_PASSWORD }}
         run: |
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            ./gradlew assembleRelease --no-daemon --stacktrace
-          else
-            gradle assembleRelease --no-daemon --stacktrace
-          fi
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Name the artifact
         run: |
@@ -139,7 +143,7 @@ jobs:
           tag_name: android-latest
           name: AnyLegal Pro Se — arm64
           body: |
-            Direct-install arm64 APK. Sideload or add it to F-Droid.
+            Direct-install arm64 APK. Sideload it, or add the repo to F-Droid.
 
             Install the APK, then open the Shell tab and download the Ubuntu
             rootfs (anylegal-rootfs-arm64.tar.gz) to enable Python, pandoc and

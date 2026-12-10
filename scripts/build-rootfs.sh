@@ -17,13 +17,22 @@ TARBALL="$OUT_DIR/anylegal-rootfs-arm64.tar.gz"
 SUDO=""
 if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
 
+QEMU_STATIC="$(command -v qemu-aarch64-static || true)"
+if [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+    echo "ERROR: the qemu-aarch64 binfmt handler is not registered." >&2
+    echo "       The arm64 second stage needs it. Install qemu-user-static and register binfmt." >&2
+    exit 1
+fi
+
 echo "==> debootstrap $SUITE arm64 into $ROOT"
 rm -rf "$ROOT"
 mkdir -p "$ROOT"
 $SUDO debootstrap --arch=arm64 --foreign --variant=minbase "$SUITE" "$ROOT" "$MIRROR"
 
 echo "==> second stage under qemu"
-$SUDO cp /usr/bin/qemu-aarch64-static "$ROOT/usr/bin/"
+if [ -n "$QEMU_STATIC" ] && [ -f "$QEMU_STATIC" ]; then
+    $SUDO cp "$QEMU_STATIC" "$ROOT/usr/bin/"
+fi
 $SUDO chroot "$ROOT" /debootstrap/debootstrap --second-stage
 
 $SUDO tee "$ROOT/etc/apt/sources.list" >/dev/null <<EOF
@@ -46,7 +55,7 @@ echo "==> verifying the guest"
 $SUDO chroot "$ROOT" python3 -c "import docx, lxml; print('python-docx and lxml OK')"
 
 echo "==> shrinking"
-$SUDO rm -f "$ROOT/usr/bin/qemu-aarch64-static"
+$SUDO rm -f "$ROOT/usr/bin/qemu-aarch64-static" || true
 $SUDO rm -rf "$ROOT/var/lib/apt/lists"/* "$ROOT/var/cache/apt"/* "$ROOT/tmp"/* "$ROOT/root/.cache"/*
 $SUDO mkdir -p "$ROOT/tmp" "$ROOT/var/tmp"
 $SUDO chmod 1777 "$ROOT/tmp" "$ROOT/var/tmp"
