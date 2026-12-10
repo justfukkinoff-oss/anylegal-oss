@@ -1,0 +1,143 @@
+name: android-arm64
+
+# Direct APK / F-Droid track. No Play policy applies: the app downloads an
+# Ubuntu rootfs and runs it with proot, which Play would not allow.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'scripts/build-rootfs.sh'
+      - '.github/workflows/android.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'scripts/build-rootfs.sh'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rootfs:
+    name: Ubuntu arm64 rootfs
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install qemu and debootstrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y -qq qemu-user-static binfmt-support debootstrap
+
+      - name: Build rootfs tarball
+        run: sudo -E bash scripts/build-rootfs.sh "$PWD/out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anylegal-rootfs-arm64
+          path: out/anylegal-rootfs-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  apk:
+    name: Arm64 APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0'
+          accept-android-sdk-licenses: true
+
+      - name: Fetch proot binaries into jniLibs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y -qq patchelf unzip
+          bash android/scripts/fetch-proot.sh
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble release APK
+        working-directory: android
+        env:
+          ANYLEGAL_KEYSTORE: ${{ secrets.ANYLEGAL_KEYSTORE }}
+          ANYLEGAL_KEYSTORE_PASSWORD: ${{ secrets.ANYLEGAL_KEYSTORE_PASSWORD }}
+          ANYLEGAL_KEY_ALIAS: ${{ secrets.ANYLEGAL_KEY_ALIAS }}
+          ANYLEGAL_KEY_PASSWORD: ${{ secrets.ANYLEGAL_KEY_PASSWORD }}
+        run: |
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          else
+            gradle assembleRelease --no-daemon --stacktrace
+          fi
+
+      - name: Name the artifact
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/AnyLegal-ProSe-arm64.apk
+          cd out
+          sha256sum AnyLegal-ProSe-arm64.apk | tee AnyLegal-ProSe-arm64.apk.sha256
+          ls -lh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnyLegal-ProSe-arm64-apk
+          path: |
+            out/AnyLegal-ProSe-arm64.apk
+            out/AnyLegal-ProSe-arm64.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Attach APK and rootfs to the rolling release
+    needs: [rootfs, apk]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AnyLegal-ProSe-arm64-apk
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: anylegal-rootfs-arm64
+          path: dist
+
+      - name: Publish rolling release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: AnyLegal Pro Se — arm64
+          body: |
+            Direct-install arm64 APK. Sideload or add it to F-Droid.
+
+            Install the APK, then open the Shell tab and download the Ubuntu
+            rootfs (anylegal-rootfs-arm64.tar.gz) to enable Python, pandoc and
+            document tooling. The legal calculators work without it.
+          files: |
+            dist/AnyLegal-ProSe-arm64.apk
+            dist/AnyLegal-ProSe-arm64.apk.sha256
+            dist/anylegal-rootfs-arm64.tar.gz
+          fail_on_unmatched_files: false
+          make_latest: true

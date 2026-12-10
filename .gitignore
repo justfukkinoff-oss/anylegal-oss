@@ -55,6 +55,14 @@ anylegal_sessions/
 data/
 backend/data/
 
+# Android build output (the proot binaries in jniLibs are fetched by
+# android/scripts/fetch-proot.sh, so they are never committed)
+android/.gradle/
+android/.kotlin/
+android/app/build/
+android/build/
+android/local.properties
+
 # OS
 .DS_Store
 Thumbs.db

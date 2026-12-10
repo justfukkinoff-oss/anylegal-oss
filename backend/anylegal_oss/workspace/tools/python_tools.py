@@ -1,13 +1,13 @@
 """
 Python Interpreter Tool
 
-Executes Python code in a sandboxed Docker container with pre-installed libraries.
+Executes Python or Node code in a sandbox with pre-installed libraries.
+Two backends exist: a Docker container (server default) and a proot Ubuntu
+rootfs (no Docker daemon, used by the Android app). Select with
+SANDBOX_BACKEND=auto|docker|proot|off.
+
 Used for complex document generation, data analysis, calculations, validation,
 and any task requiring programmatic logic.
-
-The sandbox has NO network access, 256MB memory limit, and 60-second timeout.
-Pre-installed: python-docx, openpyxl, pandas, lxml, matplotlib, reportlab,
-pymupdf4llm, python-dateutil, Pillow, tabulate, regex.
 """
 
 import io
@@ -85,6 +85,36 @@ def _check_docker_available() -> Optional[str]:
         return "Docker is not installed or not in PATH"
     except subprocess.TimeoutExpired:
         return "Docker daemon is not responding"
+
+def _select_sandbox_backend():
+    """Return ``(backend, error)`` where backend is ``"docker"`` or ``"proot"``.
+
+    ``SANDBOX_BACKEND=auto`` tries Docker first, then proot. ``docker`` and
+    ``proot`` force one backend, and ``off`` disables ``run_code``.
+    """
+    mode = (os.getenv("SANDBOX_BACKEND") or "auto").strip().lower()
+    if mode == "off":
+        return None, "The sandbox is disabled (SANDBOX_BACKEND=off)"
+
+    if mode in ("auto", "docker"):
+        docker_error = _check_docker_available()
+        if not docker_error:
+            return "docker", None
+        if mode == "docker":
+            return None, docker_error
+
+    try:
+        from .proot_sandbox import availability
+    except Exception as exc:                              
+        return None, f"proot backend unavailable: {exc}"
+
+    available, reason = availability()
+    if available:
+        return "proot", None
+    if mode == "auto":
+        return None, f"No sandbox backend. Docker: not available. proot: {reason}"
+    return None, reason
+
 
 def _convert_doc_to_docx(blob: bytes, filename: str) -> Optional[bytes]:
     """
@@ -619,9 +649,9 @@ def run_code(
         if split_err:
             return {"success": False, "error": split_err}
 
-    docker_error = _check_docker_available()
-    if docker_error:
-        return {"success": False, "error": f"Cannot run sandbox: {docker_error}"}
+    backend, backend_error = _select_sandbox_backend()
+    if backend_error:
+        return {"success": False, "error": f"Cannot run sandbox: {backend_error}"}
 
     tmpdir = None
     try:
@@ -661,7 +691,16 @@ def run_code(
             "-v", f"{code_path}:/sandbox/{code_filename}:ro",
             "--user", "1000:1000",
         ]
-        if language == "node":
+        if backend == "proot":
+            # No Docker daemon: run the same paths inside a proot Ubuntu rootfs.
+            from .proot_sandbox import build_proot_command
+            cmd = build_proot_command(
+                code_path=code_path,
+                input_dir=input_dir,
+                output_dir=output_dir,
+                language=language,
+            )
+        elif language == "node":
             cmd += ["--entrypoint", "node", SANDBOX_IMAGE, f"/sandbox/{code_filename}"]
         else:
             cmd += [SANDBOX_IMAGE]
@@ -751,7 +790,7 @@ def run_code(
         ephemeral_hint = ""
         if not success and stderr and "/sandbox/output/" in stderr and "FileNotFoundError" in stderr:
             ephemeral_hint = (
-                "HINT: Each run_python execution uses a fresh ephemeral container. "
+                "HINT: Each run_code call gets a fresh sandbox. "
                 "Files from previous runs do NOT persist at /sandbox/output/. "
                 "To modify a previously created document, pass it via input_files "
                 "and open it from /sandbox/input/<filename> instead."

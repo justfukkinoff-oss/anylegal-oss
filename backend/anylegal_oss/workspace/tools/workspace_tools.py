@@ -1092,6 +1092,88 @@ SUGGEST_INSTRUCTION_TOOL: Dict[str, Any] = {
     },
 }
 
+LEGAL_DEADLINE_TOOL: Dict[str, Any] = {
+    "name": "legal_deadline",
+    "description": (
+        "AEDPA one-year limitation date under 28 U.S.C. § 2244(d)(1) (state prisoner) or "
+        "§ 2255(f) (federal prisoner). Use it for every habeas deadline instead of doing the "
+        "arithmetic yourself. Returns the finality date, the one-year date, tolling and the "
+        "filing deadline, plus the mailbox rule and equitable tolling notes."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "enum": ["2254", "2255"], "default": "2254"},
+            "trigger": {
+                "type": "string",
+                "enum": ["A", "B", "C", "D"],
+                "default": "A",
+                "description": (
+                    "A: judgment became final; B: state-created impediment removed; "
+                    "C: new retroactive right recognized; D: factual predicate discovered"
+                ),
+            },
+            "judgment_date": {"type": "string", "description": "End of direct review, YYYY-MM-DD (trigger A)"},
+            "impediment_removed_date": {"type": "string", "description": "YYYY-MM-DD (trigger B)"},
+            "right_recognized_date": {"type": "string", "description": "YYYY-MM-DD (trigger C)"},
+            "facts_discovered_date": {"type": "string", "description": "YYYY-MM-DD (trigger D)"},
+            "cert_days": {"type": "integer", "default": 90, "description": "Days to seek certiorari"},
+            "tolling_days": {
+                "type": "integer",
+                "default": 0,
+                "description": "Days a properly filed state post-conviction application was pending",
+            },
+        },
+        "required": [],
+    },
+}
+
+APPEAL_DEADLINE_TOOL: Dict[str, Any] = {
+    "name": "appeal_deadline",
+    "description": (
+        "Notice of appeal deadline for a federal criminal judgment under Fed. R. App. P. 4(b): "
+        "14 days, plus a 30-day extension window on motion. Also returns the cite to quote."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "judgment_date": {"type": "string", "description": "Date judgment was entered, YYYY-MM-DD"}
+        },
+        "required": ["judgment_date"],
+    },
+}
+
+HABEAS_SCREEN_TOOL: Dict[str, Any] = {
+    "name": "habeas_screen",
+    "description": (
+        "Gate checklist before filing a § 2254 or § 2255 petition: custody, exhaustion, "
+        "timeliness, procedural default, second or successive bar, certificate of "
+        "appealability, § 2254(d) standard and the evidentiary-hearing limit. Returns pass/fail "
+        "per gate with the authority and the next action."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "enum": ["2254", "2255"], "default": "2254"},
+            "in_custody": {"type": "boolean", "default": True},
+            "deadline_ok": {"type": "boolean", "default": True},
+            "state_remedy_available": {"type": "boolean", "default": True},
+            "claim_presented_state": {"type": "boolean", "default": True},
+            "cause_and_prejudice": {"type": "boolean", "default": False},
+            "prior_petition": {"type": "boolean", "default": False},
+            "new_evidence": {"type": "boolean", "default": False},
+            "new_rule_retroactive": {"type": "boolean", "default": False},
+            "district_court_denied": {"type": "boolean", "default": False},
+            "claims": {
+                "type": "array",
+                "items": {"type": "object"},
+                "description": "One entry per ground: {\"exhausted\": true/false}",
+            },
+        },
+        "required": [],
+    },
+}
+
 WORKSPACE_TOOLS: List[Dict[str, Any]] = [
 
     LIST_DOCUMENTS_TOOL,
@@ -1119,6 +1201,10 @@ WORKSPACE_TOOLS: List[Dict[str, Any]] = [
     PRODUCE_REDLINE_TOOL,
 
     COMPARE_TOOL,
+
+    LEGAL_DEADLINE_TOOL,
+    APPEAL_DEADLINE_TOOL,
+    HABEAS_SCREEN_TOOL,
 
     SEARCH_WORKSPACE_TOOL,
     READ_WIKI_PAGE_TOOL,
@@ -1177,6 +1263,7 @@ TOOL_CATEGORIES = {
     "document_management": ["list_documents", "read_document", "create_document", "create_folder", "delete_document", "delete_folder"],
     "web_research": ["web_search", "web_fetch"],
     "code_execution": ["run_code"],
+    "habeas_corpus": ["legal_deadline", "appeal_deadline", "habeas_screen"],
     "docx_editing": ["edit_document", "clone_document", "add_comment", "revert_edit", "get_revision_stats", "accept_all_changes", "reject_all_changes", "accept_changes", "reject_changes", "instantiate_template", "produce_redline"],
     "comparison": ["compare"],
 }

@@ -17,6 +17,7 @@ from .web_tools import WEB_TOOLS
 from .legal_tools import LEGAL_TOOLS
 from .docx_tools import DOCX_TOOLS
 from .python_tools import PYTHON_TOOLS
+from .habeas_tools import HABEAS_TOOLS
 from .todo_tool import TODO_TOOLS
 from .mode_tools import MODE_TOOLS
 from .skill_tool import SKILL_TOOLS
@@ -86,6 +87,7 @@ class ToolExecutor:
         self._handlers.update(LEGAL_TOOLS)
         self._handlers.update(DOCX_TOOLS)
         self._handlers.update(PYTHON_TOOLS)
+        self._handlers.update(HABEAS_TOOLS)
         self._handlers.update(TODO_TOOLS)
         self._handlers.update(MODE_TOOLS)
         self._handlers.update(SKILL_TOOLS)

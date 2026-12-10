@@ -4,7 +4,12 @@
 
 **Open-source legal AI agent harness. Multi-LLM. Loads Anthropic-format SKILL.md files unmodified.**
 
-AnyLegal OSS is the agent harness underneath the [hosted AnyLegal product](https://anylegal.ai) — published under MIT with [additional terms](LICENSE-ADDITIONAL-TERMS.md) (legal-services thresholds + AI-coding-agent reproduction clauses). See [LICENSE](LICENSE) and [LICENSE-ADDITIONAL-TERMS.md](LICENSE-ADDITIONAL-TERMS.md) for full terms.
+AnyLegal OSS is the agent harness underneath the [hosted AnyLegal product](https://anylegal.ai) — published under MIT with [additional terms](LICENSE-ADDITIONAL-TERMS.md) (legal-services thresholds + AI-coding-agent reproduction clauses). See [`LICENSE`](LICENSE) and [`LICENSE-ADDITIONAL-TERMS.md`](LICENSE-ADDITIONAL-TERMS.md) for full terms.
+
+Two front ends ship from this repo:
+
+- **Server** — FastAPI + Next.js, four Docker services. The original setup.
+- **Android app** — native Compose app, arm64, direct APK / F-Droid. No Docker: an optional proot Ubuntu rootfs replaces the `run_code` sandbox. Focused on **pro se US criminal defense and federal habeas corpus** (§ 2254 / § 2255). See [docs/android-port-plan.md](docs/android-port-plan.md).
 
 ## What it is
 
@@ -13,6 +18,25 @@ AnyLegal OSS is the agent harness underneath the [hosted AnyLegal product](https
 - **Workspace-first** — multi-document, multi-thread workspaces with a per-workspace knowledge base ([LexWiki](https://github.com/wouldbe12/lexwiki) integration).
 - **Local logs, no telemetry** — backend writes structured logs to `logs/anylegal_oss.log`; chat sessions optionally write JSONL transcripts to `anylegal_sessions/<session_id>.jsonl`. Nothing leaves the box except calls to the LLM provider you configure.
 - **Tracked-change DOCX editing** — surgical OOXML edits via `edit_document` for redlines, comments, accept/reject — backed by LibreOffice for finalization.
+
+## Android app (direct APK / F-Droid)
+
+64-bit ARM only. Not built for Google Play: the app downloads an Ubuntu arm64 rootfs and runs it with proot, which Play does not allow.
+
+```bash
+# 1. proot binaries into jniLibs (needs curl, ar, patchelf)
+bash android/scripts/fetch-proot.sh
+
+# 2. APK
+cd android && ./gradlew assembleRelease
+# -> app/build/outputs/apk/release/app-release.apk
+```
+
+GitHub Actions builds both the APK and the rootfs and attaches them to the rolling release `android-latest`: [`.github/workflows/android.yml`](.github/workflows/android.yml). Run the workflow from the Actions tab, then install `AnyLegal-ProSe-arm64.apk` and download `anylegal-rootfs-arm64.tar.gz` from the Shell tab.
+
+What works without the rootfs: the chat agent, the AEDPA deadline calculator, the habeas gate screen, and the skills. What needs the rootfs: Python, Node, pandoc, python-docx, PDF text extraction.
+
+Docker is replaced by four task drivers, chosen per task: **native** (Kotlin, offline), **proot** (Ubuntu rootfs), **remote API** (OpenAI-compatible), **MCP** (HTTP). The server keeps Docker; the Android build never calls it.
 
 ## Quick Start
 
@@ -29,7 +53,7 @@ cp .env.example .env
 #     (recommended — pick one. Without a search key the agent can't find
 #      sources to cite. Both have free tiers, no credit card:
 #        SERPER: https://serper.dev          (~2.5K queries/mo)
-#        Brave:  https://brave.com/search/api/ (2K queries/mo))
+#        Brave: https://brave.com/search/api/ (2K queries/mo))
 docker compose up
 ```
 
@@ -104,13 +128,19 @@ The backend container ships with the docker CLI. `docker-compose.yml` mounts two
 
 The sandbox itself runs with `--network=none`, non-root user, capability drop, no-new-privileges, pids/memory/cpu limits, and a 120s timeout — see [`backend/sandbox/Dockerfile`](backend/sandbox/Dockerfile).
 
-**Security framing for the docker.sock mount.** Mounting `/var/run/docker.sock` into the backend gives the backend container the same privileges as the host's docker daemon — i.e., effectively root on the host. For OSS this is the right trade-off because:
+**Security framing for the docker.sock mount.** Mounting `/var/run/docker.sock` into the backend gives the backend container the same privileges as the host's docker daemon — i.e. effectively root on the host. For OSS this is the right trade-off because:
 
 - OSS is **single-tenant**. The threat model is the same as installing any other desktop dev tool on your machine.
 - Without the socket mount, `run_code` cannot work at all — there is no in-container sandboxing primitive that's both isolated *and* doesn't require host docker access.
 - Production-grade isolation (seccomp profiles, gVisor / Firecracker, separate worker hosts) is part of the hosted product. Self-hosters running untrusted LLM-generated code on a shared box should either disable `run_code` (comment out the socket + `/tmp` mounts in `docker-compose.yml`) or replace the sandbox layer with their own.
 
-To **disable** the sandbox path entirely (e.g., when running on a multi-user host or a CI runner you don't fully trust), comment out the `/var/run/docker.sock` and `/tmp:/tmp` lines in `docker-compose.yml`'s `backend` service. The agent loop still works for everything except `run_code` — chat, document drafting, web research, redlining all go through other tools.
+To **disable** the sandbox path entirely (e.g. when running on a multi-user host or a CI runner you don't fully trust), comment out the `/var/run/docker.sock` and `/tmp:/tmp` lines in `docker-compose.yml`'s `backend` service. The agent loop still works for everything except `run_code` — chat, document drafting, web research, redlining all go through other tools.
+
+### Optional — proot sandbox instead of Docker
+
+Set `SANDBOX_BACKEND=proot` and point `ANYLEGAL_PROOT_ROOTFS` at an unpacked arm64 (or host-arch) Ubuntu rootfs to run `run_code` without a Docker daemon. Optional `ANYLEGAL_PROOT_BIN` and `ANYLEGAL_PROOT_LOADER` name the proot binary and loader. The default `SANDBOX_BACKEND=auto` tries Docker first, then proot, and `off` disables `run_code`.
+
+This backend has **no network isolation and no memory limit** — only the timeout. Do not run untrusted code with it on a shared machine.
 
 ### Optional — at-rest encryption
 
@@ -124,6 +154,18 @@ AnyLegal OSS does not encrypt document content at rest by default. To enable Fer
 3. Recreate the affected services: `docker compose up -d backend lexwiki-compiler`.
 
 The key must be set before any documents are written. Encrypted: document content in the `documents`, `document_sessions`, and `workspace_files` tables. Not encrypted: filenames, metadata, log files, session transcripts. **Lose the key, lose the data — back it up separately from the database.** For most threat models, full-disk encryption (FileVault, BitLocker, LUKS) is the better tool.
+
+## Habeas and criminal defense tools
+
+Three tools run offline and cost no tokens:
+
+| Tool | What it does |
+|---|---|
+| `legal_deadline` | AEDPA one-year date under § 2244(d)(1) or § 2255(f): trigger A–D, certiorari days, tolling, mailbox rule |
+| `appeal_deadline` | Fed. R. App. P. 4(b) notice of appeal date and the 30-day extension window |
+| `habeas_screen` | Pass/fail on custody, exhaustion, timeliness, default, § 2244(b)/§ 2255(h), COA, § 2254(d), hearing |
+
+Skills: `pro-se-criminal-defense` and `federal-habeas-corpus`. They are arithmetic and checklists, not legal advice.
 
 ## Hardware
 

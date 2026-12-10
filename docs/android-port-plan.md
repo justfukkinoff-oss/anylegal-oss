@@ -1,0 +1,145 @@
+# Android port: direct APK / F-Droid
+
+This document records the port of AnyLegal OSS to a native Android app, the
+replacement of Docker, and the legal focus of the app.
+
+Status: the app module builds, the toolchain and CI are in place. The proot
+runtime has not been run on a physical device yet. See "Not verified".
+
+## Decision
+
+Ship a **direct APK / F-Droid** app, 64-bit ARM only. Play policy does not apply
+because the app downloads and runs an Ubuntu rootfs.
+
+- UI: Jetpack Compose, Kotlin.
+- Agent loop: Kotlin, OpenAI-compatible HTTP, function calling.
+- Code execution: **proot Ubuntu arm64 rootfs**, downloaded on demand. No Docker.
+- Optional remote tools: MCP over HTTP.
+- Legal focus: pro se US criminal defense and federal habeas corpus (§ 2254 and
+  § 2255).
+
+## Why Docker goes away and what replaces it
+
+Docker was used in two places: the `run_code` sandbox and the LibreOffice
+service. On a phone there is no daemon and no namespaces.
+
+| Server | Android |
+|---|---|
+| `docker run --rm --network none anylegal-sandbox` | `proot -r rootfs ... python3 /sandbox/code.py` |
+| `docker compose` for backend, frontend, LibreOffice | one app process; each service becomes an in-process Kotlin component |
+| `libreoffice-service` container | optional `pandoc` / `python-docx` inside the rootfs, or an MCP/remote API |
+| `/app/data`, `.env` | app private storage, `SharedPreferences`, Keystore for secrets |
+| SSE chat stream to a browser | direct model call from the app |
+
+`TaskClass` decides the driver:
+
+| Task | Driver |
+|---|---|
+| Deadline math, gate checks, checklists | NATIVE (Kotlin, offline) |
+| Python, Node, DOCX build, PDF text | PROOT (rootfs) |
+| Court records, citation lookup, anything networked and specialised | MCP |
+| Reasoning and drafting | REMOTE_API |
+
+## Modules
+
+```
+android/app/src/main/java/ai/anylegal/prose/
+  MainActivity.kt              single activity, Compose
+  AppViewModel.kt              state, install, chat
+  SettingsStore.kt             base URL, key, model, MCP, rootfs URL
+  runtime/TaskRuntime.kt       TaskClass, TaskRequest, TaskResult, drivers
+  runtime/ProotRuntime.kt      proot command line, sandbox dirs, timeouts
+  runtime/RootfsInstaller.kt   download + tar.gz extract + /etc patch
+  runtime/McpRuntime.kt        JSON-RPC over HTTP: initialize, tools/list, tools/call
+  agent/AgentCore.kt           tool-calling loop
+  agent/ToolRegistry.kt        tool specs and routing
+  agent/ProSePrompt.kt         system prompt for the legal focus
+  legal/LegalTools.kt          AEDPA math, appeal deadline, gate screen
+  ui/                          chat, shell, legal desk, settings
+```
+
+## Why the proot binary is a `.so`
+
+Android 10 and later refuse `execve()` on files in the app data directory. The
+one executable location is `nativeLibraryDir`, and the only way to put a file
+there is `jniLibs/<abi>/lib*.so` with `useLegacyPackaging = true`.
+
+So `android/scripts/fetch-proot.sh` downloads the Termux proot package, verifies
+the SHA-256, copies `proot` to `libproot_exec.so` and the loader to
+`libproot_loader.so`, adds `libtalloc.so` and `libandroid-shmem.so`, and patches
+the dynamic section with `patchelf` so both resolve from `$ORIGIN`.
+
+The guest rootfs does not need `execve`: proot loads the guest binaries itself.
+
+## Rootfs
+
+`scripts/build-rootfs.sh` runs `debootstrap --arch=arm64 --foreign` on the CI
+runner, then finishes the install under `qemu-user-static`, adds `python3`,
+`python3-docx`, `python3-lxml`, `python3-openpyxl`, `pandoc`, `poppler-utils`,
+and packs a `tar.gz`.
+
+CI attaches the tarball and the APK to the rolling release `android-latest`. The
+app downloads the rootfs from
+`https://github.com/<owner>/<repo>/releases/latest/download/anylegal-rootfs-arm64.tar.gz`.
+The URL is editable in Settings, so a self-hosted or F-Droid build can point
+somewhere else.
+
+LibreOffice is not in the rootfs: about 700 MB and slow under proot. DOCX work
+uses `python-docx` and `pandoc`; conversion from `.doc` needs a remote service or
+an MCP tool.
+
+## Legal focus
+
+The app opens on a criminal-defense and habeas assistant.
+
+- `legal/LegalTools.kt` implements the § 2244(d)(1) / § 2255(f) one-year rule with
+  triggers A–D, tolling, the mailbox rule and equitable tolling; the Fed. R. App.
+  P. 4(b) notice of appeal date; and a gate screen for custody, exhaustion,
+  timeliness, procedural default, § 2244(b)/(h), § 2253(c) and § 2254(d).
+- The server keeps the same logic in
+  `backend/anylegal_oss/workspace/tools/habeas_tools.py`, exposed as
+  `legal_deadline`, `appeal_deadline` and `habeas_screen`.
+- Two new SKILL.md files: `pro-se-criminal-defense` and `federal-habeas-corpus`.
+
+Every result carries a "not legal advice, verify the statute" notice. The app
+does not invent citations and must mark unverified cites.
+
+## Build
+
+```bash
+# proot binaries into jniLibs (required for a working APK)
+bash android/scripts/fetch-proot.sh
+
+# APK
+cd android && ./gradlew assembleRelease          # app-release.apk, arm64 only
+
+# rootfs (needs root, qemu-user-static, debootstrap)
+sudo bash scripts/build-rootfs.sh out
+```
+
+GitHub Actions: `.github/workflows/android.yml` builds both and publishes the
+rolling release. Run it from the Actions tab with **Run workflow** after the
+branch reaches `main`.
+
+## Not verified
+
+These need a real device. The code builds; nobody has run it on a phone.
+
+1. proot starts from `nativeLibraryDir` with `$ORIGIN` rpath and loads
+   `libtalloc.so` / `libandroid-shmem.so`. If it fails, the alternative is to
+   build proot from the Termux source with the NDK and link talloc statically.
+2. The tarball unpacks with correct symlinks and modes on ext4/f2fs app storage.
+3. Python, pandoc and `python-docx` run inside the rootfs at usable speed.
+4. Android 12+ phantom-process killer: a long `pip install` may be killed. Keep
+   commands short.
+5. Model tool calling on the chosen provider accepts `tools` with the schemas in
+   `ToolRegistry`.
+
+## Next steps
+
+1. Install the APK on an arm64 phone and run `python3 -V` from the Shell tab.
+2. Time `python-docx` building a 20-page DOCX inside proot.
+3. Add a DOCX reader UI for files the agent writes into the workspace.
+4. Add F-Droid metadata (`metadata/<appid>.yml`) and a reproducible build recipe:
+   F-Droid needs the proot source, so vendor the Termux build recipe or the
+   patch set in `android/scripts`.
