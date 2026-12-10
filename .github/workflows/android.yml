@@ -205,6 +205,41 @@ jobs:
       - name: List assets
         run: ls -lh dist
 
+      # The app pins one SHA-256. When this run rebuilt the rootfs, the new
+      # bytes must already be in the pin; when it did not, the published asset
+      # must still equal the pin. Either a stale pin or a changed asset fails
+      # the run: fix it by updating the pin, never by relaxing the check.
+      - name: Check the rootfs pin against the fresh build
+        if: steps.rootfs.outcome == 'success'
+        run: |
+          set -eu
+          PINNED=$(sed -n 's/.*ROOTFS_SHA256 = "\([a-f0-9]\{64\}\)".*/\1/p' \
+            android/app/src/main/java/ai/anylegal/prose/runtime/ReleaseAssets.kt)
+          test -n "$PINNED"
+          ACTUAL=$(sha256sum dist/anylegal-rootfs-arm64.tar.gz | cut -d' ' -f1)
+          echo "pinned=$PINNED built=$ACTUAL"
+          test "$PINNED" = "$ACTUAL" || {
+            echo "ReleaseAssets.ROOTFS_SHA256 does not match the rebuilt rootfs"; exit 1; }
+
+      - name: Check the rootfs pin against the published asset
+        if: steps.rootfs.outcome != 'success'
+        run: |
+          set -eu
+          PINNED=$(sed -n 's/.*ROOTFS_SHA256 = "\([a-f0-9]\{64\}\)".*/\1/p' \
+            android/app/src/main/java/ai/anylegal/prose/runtime/ReleaseAssets.kt)
+          test -n "$PINNED"
+          URL="https://github.com/${{ github.repository }}/releases/download/android-latest/anylegal-rootfs-arm64.tar.gz"
+          curl -fsSL --retry 3 -o /tmp/rootfs.tar.gz "$URL"
+          ACTUAL=$(sha256sum /tmp/rootfs.tar.gz | cut -d' ' -f1)
+          echo "pinned=$PINNED published=$ACTUAL"
+          test "$PINNED" = "$ACTUAL" || {
+            echo "The published rootfs does not match ReleaseAssets.ROOTFS_SHA256"; exit 1; }
+          # Keep a checksum file next to the asset even when this run did not
+          # rebuild it.
+          ( cd /tmp && sha256sum rootfs.tar.gz | sed 's|rootfs.tar.gz|anylegal-rootfs-arm64.tar.gz|' ) \
+            > dist/anylegal-rootfs-arm64.tar.gz.sha256
+          cat dist/anylegal-rootfs-arm64.tar.gz.sha256
+
       - name: Publish the two APKs
         uses: softprops/action-gh-release@v2
         with:
@@ -242,4 +277,12 @@ jobs:
           files: |
             dist/anylegal-rootfs-arm64.tar.gz
             dist/anylegal-rootfs-arm64.tar.gz.sha256
+          fail_on_unmatched_files: true
+
+      - name: Publish the rootfs checksum
+        if: steps.rootfs.outcome != 'success'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          files: dist/anylegal-rootfs-arm64.tar.gz.sha256
           fail_on_unmatched_files: true
