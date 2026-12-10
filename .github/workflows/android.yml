@@ -36,8 +36,17 @@ jobs:
 
       - name: Install qemu and debootstrap
         run: |
-          sudo apt-get update
-          sudo apt-get install -y -qq qemu-user-static binfmt-support debootstrap
+          # binfmt-support is gone from Ubuntu 24.04, so register qemu-aarch64 by
+          # hand when the package did not do it.
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y -qq --no-install-recommends qemu-user-static debootstrap xz-utils
+          if [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+            sudo modprobe binfmt_misc || true
+            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc 2>/dev/null || true
+            printf '%b' ':qemu-aarch64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xb7\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-aarch64-static:F' | sudo tee /proc/sys/fs/binfmt_misc/register
+          fi
+          ls /proc/sys/fs/binfmt_misc/ | grep -i qemu || echo 'no qemu binfmt entry'
+          /usr/bin/qemu-aarch64-static --version | head -1
 
       - name: Build rootfs tarball
         run: sudo -E bash scripts/build-rootfs.sh "$PWD/out"

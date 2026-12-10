@@ -5,8 +5,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val keystoreFile = System.getenv("ANYLEGAL_KEYSTORE")?.let { file(it) }
-val hasReleaseKeystore = keystoreFile != null && keystoreFile.exists()
+// An unset GitHub secret arrives as an empty string, and file("") is the
+// project directory, which exists. Treat blank as absent so CI falls back to
+// the debug key instead of building a release keystore with no passwords.
+val keystorePath = System.getenv("ANYLEGAL_KEYSTORE")?.trim().orEmpty()
+val keystoreFile: File? = if (keystorePath.isEmpty()) null else file(keystorePath)
+val hasReleaseKeystore = keystoreFile != null && keystoreFile.isFile
 
 android {
     namespace = "ai.anylegal.prose"
