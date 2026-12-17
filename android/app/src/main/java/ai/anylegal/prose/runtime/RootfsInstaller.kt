@@ -199,6 +199,10 @@ class RootfsInstaller(
                     }
                     else -> {
                         out.parentFile?.mkdirs()
+                        if (Files.isSymbolicLink(out.toPath()) || out.exists()) {
+                            out.setWritable(true, true)
+                            out.delete()
+                        }
                         out.outputStream().use { stream ->
                             copyExactly(input, stream, size)
                         }
@@ -222,16 +226,20 @@ class RootfsInstaller(
         File(root, "var/tmp").mkdirs()
         File(root, "root").mkdirs()
 
-        File(root, "etc/resolv.conf").writeText(
+        writeRootFile(
+            root,
+            "etc/resolv.conf",
             buildString {
                 appendLine("nameserver 1.1.1.1")
                 appendLine("nameserver 8.8.8.8")
                 appendLine("nameserver 2606:4700:4700::1111")
-            }
+            },
         )
-        File(root, "etc/hostname").writeText("localhost\n")
-        File(root, "etc/hosts").writeText(
-            "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n"
+        writeRootFile(root, "etc/hostname", "localhost\n")
+        writeRootFile(
+            root,
+            "etc/hosts",
+            "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n",
         )
 
         listOf("tmp", "var/tmp").forEach { path ->
@@ -253,18 +261,37 @@ class RootfsInstaller(
         // "group unknown" errors from apt and python.
         val groupFile = File(root, "etc/group")
         val groups = currentGroupIds().filter { it > 0 }
-        if (groups.isNotEmpty() && groupFile.isFile) {
+        if (groups.isNotEmpty() && groupFile.isFile && !Files.isSymbolicLink(groupFile.toPath())) {
             val text = groupFile.readText()
             val missing = groups.filter { id -> text.lineSequence().none { line -> line.endsWith(":$id:") } }
             if (missing.isNotEmpty()) {
-                groupFile.appendText(
+                writeRootFile(
+                    root,
+                    "etc/group",
                     buildString {
+                        append(text)
                         if (!text.endsWith("\n")) appendLine()
                         missing.forEach { id -> appendLine("aid_$id:x:$id:") }
-                    }
+                    },
                 )
             }
         }
+    }
+
+    /**
+     * Replace a rootfs config file. The file is deleted first so a read-only
+     * entry or a symlink can never send the write outside the rootfs.
+     */
+    private fun writeRootFile(root: File, relative: String, text: String) {
+        val file = File(root, relative)
+        file.parentFile?.mkdirs()
+        if (Files.isSymbolicLink(file.toPath()) || file.exists()) {
+            file.setWritable(true, true)
+            file.delete()
+        }
+        file.writeText(text)
+        file.setReadable(true, false)
+        file.setWritable(true, true)
     }
 
     private fun currentGroupIds(): List<Int> {
@@ -277,11 +304,15 @@ class RootfsInstaller(
     }
 
     private fun applyMode(file: File, mode: Long) {
+        val ownerWrite = mode and 0b010_000_000L != 0L
         val ownerExec = mode and 0b001_000_000L != 0L
         val groupExec = mode and 0b000_001_000L != 0L
         val otherExec = mode and 0b000_000_001L != 0L
         file.setReadable(true, false)
-        file.setWritable(mode and 0b000_000_010L != 0L, true)
+        // Owner write is 0o200. Checking the group write bit (0o020) made every
+        // 0644 file read-only for the app that owns it, so writing resolv.conf
+        // failed with EACCES and apt could not change config files.
+        file.setWritable(ownerWrite, true)
         file.setExecutable(ownerExec || groupExec || otherExec, false)
     }
 

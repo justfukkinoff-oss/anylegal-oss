@@ -1,0 +1,3 @@
+* Fix: the Ubuntu rootfs download no longer stops with "etc/resolv.conf: open failed: EACCES (Permission denied)". The unpacker now keeps the owner write bit, so the app can write resolv.conf, hostname, hosts and group, and apt can change config files.
+* Fix: the patch step replaces those config files instead of writing through a link, so it can never touch a file outside the app folder.
+* Version 0.3.2 (versionCode 5).
